@@ -50,3 +50,16 @@ jobs:
           const result=await fetchMkdObservations({baseUrl:'http://127.0.0.1:8100',symbol,mic,start:day,end:day,asOf:new Date().toISOString()});
           if(result.verified!==false||result.paperEligible!==false)throw Error('Research isolation failed');
           JS
+      - name: Verify actual ECB FX adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGOPTIONS='-c default_transaction_read_only=on'
+          export FX_SAMPLE=$(psql -XAt -F '|' -h /var/run/postgresql -p 5433 -d market_data_hub -v ON_ERROR_STOP=1 -c "SELECT effective_date,rate FROM fx_eod WHERE base='EUR' AND quote='USD' AND provider='ecb' AND quality_status='valid' ORDER BY effective_date DESC,revision DESC LIMIT 1")
+          node --input-type=module <<'JS'
+          import {fetchMkdFx} from './src/mkd-readonly.mjs';
+          const [date,rate]=process.env.FX_SAMPLE.split('|');
+          const fx=await fetchMkdFx({baseUrl:'http://127.0.0.1:8100',date,asOf:new Date().toISOString()});
+          if(fx.provider!=='ecb'||Math.abs(fx.rate-Number(rate))>1e-10||Math.abs((500*Number(rate))/fx.rate-500)>1e-8)throw Error('FX conversion mismatch');
+          console.log('W_FX_ADAPTER_PASS',fx);
+          JS
