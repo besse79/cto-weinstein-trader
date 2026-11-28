@@ -63,3 +63,18 @@ jobs:
           if(fx.provider!=='ecb'||Math.abs(fx.rate-Number(rate))>1e-10||Math.abs((500*Number(rate))/fx.rate-500)>1e-8)throw Error('FX conversion mismatch');
           console.log('W_FX_ADAPTER_PASS',fx);
           JS
+      - name: Exercise actual Weinstein weekly engine on MKD research history
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SAMPLE=$(PGOPTIONS='-c default_transaction_read_only=on' psql -XAt -F '|' -h /var/run/postgresql -p 5433 -d market_data_hub -v ON_ERROR_STOP=1 -c "SELECT i.symbol,i.mic,b.session_date FROM instrument_identifiers i JOIN eod_bars b ON b.instrument_id=i.instrument_id AND b.currency=i.currency WHERE i.provider='yahoo' AND i.valid_to IS NULL AND i.currency IN ('EUR','USD') AND b.provider='yahoo' AND b.quality_status='staged_unverified' AND b.session_date<b.first_available_at::date AND (SELECT count(DISTINCT h.session_date) FROM eod_bars h WHERE h.instrument_id=i.instrument_id AND h.provider='yahoo' AND h.session_date BETWEEN b.session_date-400 AND b.session_date)>=253 ORDER BY b.session_date DESC LIMIT 1")
+          node --input-type=module <<'JS'
+          import {fetchMkdResearchHistory} from './src/mkd-readonly.mjs';
+          import {scanWeinstein} from './src/weinstein.mjs';
+          const [symbol,mic,end]=process.env.SAMPLE.split('|');
+          const start=new Date(Date.parse(end)-400*86400000).toISOString().slice(0,10);
+          const data=await fetchMkdResearchHistory({baseUrl:'http://127.0.0.1:8100',symbol,mic,start,end,asOf:new Date().toISOString()});
+          const result=scanWeinstein(data.bars,{asOf:new Date().toISOString().slice(0,10)});
+          if(result.weeks<40||!Number.isFinite(result.ma30)||data.paperEligible!==false||result.eligible!==false)throw Error('Research gate failed');
+          console.log('W_ENGINE_RESEARCH_PASS',symbol,result);
+          JS
