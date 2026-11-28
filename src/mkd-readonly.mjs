@@ -95,7 +95,7 @@ export async function fetchMkdBars({baseUrl,symbol,mic,start,end,asOf,
    !/^[a-f0-9-]{36}$/i.test(inst.instrument_id))
   throw new MkdInvalidData('MKD instrument identity is ambiguous or inconsistent');
  const doc=await requestJson(baseUrl,'/v1/bars',{
-  instrument_id:inst.instrument_id,start,end,as_of:asOf,limit:1000
+  instrument_id:inst.instrument_id,provider:'yahoo',start,end,as_of:asOf,limit:1000
  },fetchImpl);
  if(doc.instrument_id!==inst.instrument_id)
   throw new MkdInvalidData('MKD bars instrument mismatch');
