@@ -153,3 +153,21 @@ export async function fetchMkdObservations({baseUrl,symbol,mic,start,end,asOf,fe
  })},{currency:inst.currency,asOf,start,end}).map(({publishedAt,firstAvailableAt,revision,...b})=>({...b,observedAt:firstAvailableAt}));
  return {source:'MKD_OBSERVED',symbol,mic,currency:inst.currency,bars,verified:false,paperEligible:false};
 }
+
+export async function fetchMkdResearchHistory(options){
+ const {baseUrl,symbol,mic,start,end,asOf,fetchImpl=fetch}=options;
+ const observed=await fetchMkdObservations(options);
+ const inst=await requestJson(baseUrl,'/v1/instruments',{symbol,mic,as_of:asOf},fetchImpl);
+ if(inst.currency!==observed.currency||inst.symbol!==symbol||inst.mic!==mic)throw new MkdInvalidData('Research identity mismatch');
+ const doc=await requestJson(baseUrl,'/v1/legacy/bars',{instrument_id:inst.instrument_id,start,end,limit:1000},fetchImpl);
+ if(doc.instrument_id!==inst.instrument_id||doc.point_in_time_verified!==false||doc.backtest_eligible!==false||!Array.isArray(doc.items))throw new MkdInvalidData('Legacy provenance mismatch');
+ const merged=new Map();
+ for(const b of doc.items){
+  const day=dateDay(b.date);
+  const [open,high,low,close]=['open','high','low','close'].map(k=>Number(b[k]));
+  if(day<start||day>end||merged.has(day)||b.currency!==inst.currency||b.provider!=='yahoo'||b.quality_status!=='legacy_unverified'||![open,high,low,close].every(x=>Number.isFinite(x)&&x>0)||high<Math.max(open,low,close)||low>Math.min(open,close)||!Number.isSafeInteger(b.volume)||b.volume<0)throw new MkdInvalidData('Invalid legacy research bar');
+  merged.set(day,{day,open,high,low,close,volume:b.volume,provider:'yahoo',qualityStatus:'legacy_unverified'});
+ }
+ for(const b of observed.bars)merged.set(b.day,{...b,qualityStatus:'staged_unverified'});
+ return {...observed,source:'MKD_MIXED_RESEARCH',bars:[...merged.values()].sort((a,b)=>a.day.localeCompare(b.day)),backtestEligible:false,paperEligible:false};
+}
