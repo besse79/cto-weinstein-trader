@@ -6,6 +6,7 @@ const secret=process.env.APP_TOKEN;
 const base='http://web:3000';
 const maxSymbols=120; // Free-source daily traffic bound. Larger universes rotate.
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+if(process.env.MKD_READ_ONLY_ENABLED==='true')throw Error('Legacy Yahoo scheduler disabled in MKD mode; use the shared market pipeline');
 if(!connectionString||!secret)throw Error('Scheduler needs internal database and APP_TOKEN');
 
 const pool=new pg.Pool({connectionString,max:2,connectionTimeoutMillis:8000});
