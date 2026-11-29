@@ -50,6 +50,8 @@ export async function POST(req:NextRequest){
     [selected])).rows;
   if(!instruments.length || instruments.length!==selected.length)
    return Response.json({error:'Unknown ticker in requested batch; no import executed'},{status:404});
+  if(instruments.some(i=>!['EUR','USD'].includes(i.currency)))
+   return Response.json({error:'Unsupported currency; only EUR and USD are allowed; no import executed'},{status:422});
   // Test override is only available inside explicitly marked GitHub CI.
   const mock=process.env.CI==='true' && process.env.YAHOO_TEST_BASE_URL;
   const testBase=mock?String(process.env.YAHOO_TEST_BASE_URL):'';
