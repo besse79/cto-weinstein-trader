@@ -31,7 +31,7 @@ export async function GET(){
    return {...h,avg:h.cost/h.qty,last:quote?.close??null,quoteDate:quote?.day??null,stop,
     alert:quote&&stop!==null&&quote.close<=stop?'SELL_REVIEW':'HOLD'};
   });
-  const instruments=(await pool.query("SELECT id,symbol,name,currency FROM instruments ORDER BY symbol")).rows;
+  const instruments=(await pool.query("SELECT id,symbol,name,currency FROM instruments WHERE currency IN ('EUR','USD') ORDER BY symbol")).rows;
   const signals=instruments.map(i=>({id:Number(i.id),symbol:i.symbol,name:i.name,currency:i.currency,
    last:last.get(Number(i.id))??null,status:'NO_CONFIRMED_SIGNAL'}));
   const equity=cash+positions.reduce((n,h)=>n+(h.last??h.avg)*h.qty,0);
