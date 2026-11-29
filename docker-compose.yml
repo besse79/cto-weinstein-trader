@@ -47,6 +47,7 @@ services:
     environment:
       DATABASE_URL: postgres://trader:${POSTGRES_PASSWORD}@db:5432/trader
       APP_TOKEN: ${APP_TOKEN:?set APP_TOKEN}
+      MKD_READ_ONLY_ENABLED: ${MKD_READ_ONLY_ENABLED:-false}
       TZ: Europe/Paris
     depends_on:
       db:
