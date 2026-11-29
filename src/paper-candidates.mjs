@@ -48,6 +48,8 @@ export function screenPaperCandidates(scanner,dashboard,{
  const candidates=scanner.results.filter(x=>x?.currency==='EUR')
  .map(x=>{
   const reasons=[];
+  if(scanner.mode==='RESEARCH_ONLY'||scanner.paperEligible===false||x.paperEligible===false)
+   reasons.push('RESEARCH_ONLY_DATA');
   if(typeof x.symbol!=='string'||!x.symbol||counts.get(x.symbol)!==1)
    reasons.push('DUPLICATE_OR_INVALID_SYMBOL');
   const last=x.last;
