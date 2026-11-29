@@ -8,6 +8,7 @@ export async function GET(){
    SELECT i.symbol,i.name,i.currency,COUNT(c.day)::int AS bars,
           MAX(c.day)::text AS last_day
      FROM instruments i LEFT JOIN candles c ON c.instrument_id=i.id
+    WHERE i.currency IN ('EUR','USD')
     GROUP BY i.id,i.symbol,i.name,i.currency
     ORDER BY i.symbol`)).rows;
   const coreItems=core.map(symbol=>rows.find((i:{symbol:string})=>i.symbol===symbol))
