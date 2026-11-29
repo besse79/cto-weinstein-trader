@@ -18,7 +18,7 @@ export function screenPaperCandidates(scanner,dashboard,{
  asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE
 }={}){
  if(!parseDay(asOf)||!Array.isArray(scanner?.results)||
-  !Number.isFinite(dashboard?.cash)||!Number.isFinite(dashboard?.equity)||
+  !Number.isFinite(dashboard?.cash)||dashboard.cash<0||!Number.isFinite(dashboard?.equity)||dashboard.equity<=0||
   !Array.isArray(dashboard?.positions)||dashboard.positions.some(p=>!p||typeof p.symbol!=='string'||!p.symbol.trim())||
   !Number.isFinite(fee)||fee<0)throw Error('Invalid paper screening input');
  // A completed Friday can be screened immediately on Saturday/Sunday.
