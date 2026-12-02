@@ -321,3 +321,9 @@ La sortie `PREVIEWS_COMPLETE` est nécessaire pour passer aux étapes suivantes.
 Un import dans la base existante n'est possible **qu'après déploiement sécurisé et recette sur WSL**, en exécutant `stage_v4_universe.py ... --apply --acknowledge-proxy` depuis la véritable installation (avec `.git` et `.env`). Il réalise une sauvegarde source+PostgreSQL vérifiée et insère les deux compositions en **une seule transaction**. Il ne récupère pas les 5 ans de cours, ne passe aucun ordre PAPER et n'autorise aucune transaction réelle. Tant que les cours ne sont pas chargés et contrôlés, aucun indice étendu n'est prêt à être analysé.
 
 **Ne pas déclencher l'import à partir d'une copie temporaire créée avec `git archive`** : la sauvegarde doit pointer sur l'application installée.
+
+### MKD research scanner
+
+With `MKD_READ_ONLY_ENABLED=true` and `MKD_API_URL` configured, `GET /api/market/mkd-scanner` scans one instrument using MKD bars and its same-currency benchmark (EXSA.DE for EUR, SPY for USD). Supply `symbol`, `mic`, `currency`, `start`, and `end`; optionally supply a timezone-aware `as_of` and `mode=observed` for staged observations. The interval is limited to 366 days. Only use free data sources. The endpoint makes read-only requests and fails closed when either series is unavailable or inconsistent; it does not fall back to local data.
+
+The response is research-only, including when MKD marks bars verified: it cannot authorize PAPER entries, historical backtests, or real orders. Observed data is unverified. The operational scanner and EUR PAPER ledger remain on their existing local data path; USD PAPER purchases remain blocked pending reliable FX support. This endpoint does not establish parity or certify a provider.
