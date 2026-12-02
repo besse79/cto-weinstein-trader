@@ -20,7 +20,7 @@ const utcTime=v=>{
  return time;
 };
 function dateDay(x){
- if(typeof x!=='string'||!DAY.test(x)||new Date(x+'T12:00:00Z').toISOString().slice(0,10)!==x)
+ if(typeof x!=='string'||!DAY.test(x)||!Number.isFinite(Date.parse(x+'T12:00:00Z'))||new Date(x+'T12:00:00Z').toISOString().slice(0,10)!==x)
   throw new MkdInvalidData('Invalid ISO session date');
  return x;
 }
@@ -143,10 +143,13 @@ export async function getPreviewBars({enabled=false,localRead,...options}){
 }
 
 export async function fetchMkdObservations({baseUrl,symbol,mic,start,end,asOf,fetchImpl=fetch,now=Date.now()}){
+ if(!/^[A-Z0-9.^-]{1,24}$/.test(symbol)||!/^[A-Z0-9]{4}$/.test(mic))
+  throw new MkdInvalidData('Invalid instrument identifier');
  const at=checkAsOf(asOf,now);
  if(dateDay(start)>dateDay(end)||end>=asOf.slice(0,10))throw new MkdInvalidData('Invalid observation range');
  const inst=await requestJson(baseUrl,'/v1/instruments',{symbol,mic,as_of:asOf},fetchImpl);
- if(inst.symbol!==symbol||inst.mic!==mic||!CURRENCY.has(inst.currency))throw new MkdInvalidData('Instrument mismatch');
+ if(inst.symbol!==symbol||inst.mic!==mic||!CURRENCY.has(inst.currency)||
+   !/^[a-f0-9-]{36}$/i.test(inst.instrument_id))throw new MkdInvalidData('Instrument mismatch');
  const doc=await requestJson(baseUrl,'/v1/observations/bars',{instrument_id:inst.instrument_id,start,end,as_of:asOf,limit:1000},fetchImpl);
  if(doc.instrument_id!==inst.instrument_id||doc.paper_eligible!==false||doc.point_in_time_verified!==false||!Array.isArray(doc.items))throw new MkdInvalidData('Observation provenance mismatch');
  const bars=validateMkdBars({items:doc.items.map(b=>{
