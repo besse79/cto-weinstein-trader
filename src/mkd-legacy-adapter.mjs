@@ -3,6 +3,8 @@
  * Explicitly NON-PIT: never use these candles in historical as-of backtests.
  * Does not write to either database. Disabled unless explicitly configured.
  */
+import {checkedBaseUrl} from './mkd-readonly.mjs';
+
 const symbolPattern=/^[A-Z0-9.\-]{1,24}$/;
 const datePattern=/^\d{4}-\d{2}-\d{2}$/;
 function configuredBase(){
@@ -13,12 +15,12 @@ function configuredBase(){
   throw Error('Invalid MKD_BASE_URL');
  return u.toString().replace(/\/$/,'');
 }
-async function getJson(path,fetchImpl){
+async function getJson(path,fetchImpl,baseUrl){
  // Retry transient transport failures only. HTTP errors and invalid payloads fail closed.
  let response;
  for(let attempt=0;attempt<3;attempt++){
   try{
-   response=await fetchImpl(configuredBase()+path,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(30000),cache:'no-store'});
+   response=await fetchImpl(baseUrl+path,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(30000),cache:'no-store'});
    break;
   }catch(error){
    if(attempt===2)throw error;
@@ -44,10 +46,11 @@ export function normalizeLegacyBars(payload,currency){
   return row;
  });
 }
-export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().toISOString().slice(0,10),fetchImpl=fetch}={}){
+export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().toISOString().slice(0,10),fetchImpl=fetch,baseUrl}={}){
  if(!symbolPattern.test(symbol)||!datePattern.test(start)||!datePattern.test(end)||start>end)
   throw Error('Invalid symbol or date range');
- const info=await getJson('/v1/legacy/resolve?symbol='+encodeURIComponent(symbol),fetchImpl);
+ const base=baseUrl===undefined?configuredBase():checkedBaseUrl(baseUrl);
+ const info=await getJson('/v1/legacy/resolve?symbol='+encodeURIComponent(symbol),fetchImpl,base);
  if(info.symbol!==symbol||!info.instrument_id||!(/^[A-Z]{3}$/.test(info.currency)))
   throw Error('MKD symbol mapping mismatch');
  const items=[];
@@ -56,7 +59,7 @@ export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().t
   const from=year===Number(start.slice(0,4))?start:year+'-01-01';
   const to=year===Number(end.slice(0,4))?end:year+'-12-31';
   const qs=new URLSearchParams({instrument_id:info.instrument_id,start:from,end:to,limit:'1000'});
-  const page=await getJson('/v1/legacy/bars?'+qs,fetchImpl);
+  const page=await getJson('/v1/legacy/bars?'+qs,fetchImpl,base);
   items.push(...normalizeLegacyBars(page,info.currency));
  }
  for(let i=1;i<items.length;i++)if(items[i].day<=items[i-1].day)throw Error('MKD duplicate/unsorted dates');

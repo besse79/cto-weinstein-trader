@@ -14,6 +14,8 @@ export const maxDuration=120;
  */
 export async function POST(req:NextRequest){
  if(!authorized(req))return Response.json({error:'Unauthorized'},{status:401});
+ if(process.env.MKD_READ_ONLY_ENABLED==='true')
+  return Response.json({error:'MKD read-only mode: unqualified market data',executionAuthorized:false},{status:409});
  let body:any;
  try{body=await req.json()}catch{return Response.json({error:'Invalid JSON'},{status:400})}
  if(!body||typeof body!=='object'||Array.isArray(body))
