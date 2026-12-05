@@ -3,6 +3,8 @@ import {pool} from '../../../lib/db';
 import {authorized} from '../../../lib/auth';
 export async function POST(req:NextRequest){
  if(!authorized(req))return Response.json({error:'Unauthorized'},{status:401});
+ if(process.env.MKD_READ_ONLY_ENABLED==='true')
+  return Response.json({error:'MKD read-only mode: unqualified market data',executionAuthorized:false},{status:409});
  let b:Record<string,unknown>;try{b=await req.json()}catch{return Response.json({error:'Invalid JSON'},{status:400})}
  const id=Number(b.instrumentId),qty=Number(b.qty),price=Number(b.price),stop=b.stop==null?null:Number(b.stop),fee=Number(b.fee??0),side=b.side;
  if(!Number.isSafeInteger(id)||id<=0||!Number.isFinite(qty)||qty<=0||Math.round(qty*1e6)!==qty*1e6||

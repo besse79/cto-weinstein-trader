@@ -10,6 +10,8 @@ export const dynamic='force-dynamic';
  */
 export async function POST(req:NextRequest){
  if(!authorized(req))return Response.json({error:'Unauthorized'},{status:401});
+ if(process.env.MKD_READ_ONLY_ENABLED==='true')
+  return Response.json({error:'MKD read-only mode: unqualified market data',executionAuthorized:false},{status:409});
  const db=await pool.connect();let begun=false;
  try{
   await db.query('BEGIN');begun=true;

@@ -3,6 +3,8 @@ import {authorized} from '../../../lib/auth';
 import {pool} from '../../../lib/db';
 export async function POST(req:NextRequest){
  if(!authorized(req))return Response.json({error:'Unauthorized'},{status:401});
+ if(process.env.MKD_READ_ONLY_ENABLED==='true')
+  return Response.json({error:'MKD read-only mode: unqualified market data',executionAuthorized:false},{status:409});
  let b;try{b=await req.json()}catch{return Response.json({error:'Invalid JSON'},{status:400})}
  if(!Array.isArray(b.candles)||b.candles.length===0||b.candles.length>5000)
   return Response.json({error:'Expected candles array (1..5000)'},{status:400});
