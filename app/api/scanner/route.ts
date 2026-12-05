@@ -2,11 +2,13 @@ import {parisClock} from '../../../src/market-collection-plan.mjs';
 import {pool} from '../../../lib/db';
 import {scanWeinstein} from '../../../src/weinstein.mjs';
 import {explainSetup} from '../../../src/weinstein-explain.mjs';
+import {fetchMkdObservations,fetchMkdObservationBars} from '../../../src/mkd-readonly.mjs';
 import {fetchMkdLegacy} from '../../../src/mkd-legacy-adapter.mjs';
 import {assessWatch} from '../../../src/weinstein-watch.mjs';
 export const dynamic='force-dynamic';
 
 const BENCHMARK_BY_CURRENCY:Record<string,string>={EUR:'EXSA.DE',USD:'SPY'};
+const BENCHMARK_MIC:Record<string,string>={EUR:'XETR',USD:'ARCX'};
 const EXCLUDED_SYMBOLS=['KESKOBU0126.HE','VSURE.ST','VYLR'];
 const BAR_SQL="SELECT day::text AS day,open::float8 AS open,high::float8 AS high,low::float8 AS low,close::float8 AS close,volume::int AS volume FROM candles WHERE instrument_id=$1 AND day<=CURRENT_DATE ORDER BY day";
 const BATCH_SQL="SELECT instrument_id,day::text AS day,open::float8 AS open,high::float8 AS high,low::float8 AS low,close::float8 AS close,volume::int AS volume FROM candles WHERE instrument_id=ANY($1::bigint[]) AND day<=CURRENT_DATE ORDER BY instrument_id,day";
@@ -27,18 +29,36 @@ export async function GET(request:Request){
    currency?[currency,EXCLUDED_SYMBOLS]:[EXCLUDED_SYMBOLS])).rows;
   const mkdEnabled=process.env.MKD_READ_ONLY_ENABLED==='true';
   const start=new Date(now.getTime()-730*86400000).toISOString().slice(0,10);
-  async function loadMkd(instrument:{symbol:string,currency:string}){
-   const series=await fetchMkdLegacy(instrument.symbol,{start,end:asOf,baseUrl:process.env.MKD_API_URL});
+  const utcDay=now.toISOString().slice(0,10);
+  const observationEnd=new Date(Date.parse(utcDay)-86400000).toISOString().slice(0,10);
+  const baseUrl=process.env.MKD_API_URL;
+  async function loadMkd(instrument:{symbol:string,currency:string},mic?:string){
+   const series=await fetchMkdLegacy(instrument.symbol,{start,end:asOf,baseUrl});
    if(series.currency!==instrument.currency)throw Error('MKD currency mismatch');
-   return series.items;
+   const last=series.items.at(-1)?.day;
+   const observationStart=last?new Date(Date.parse(last)+86400000).toISOString().slice(0,10):start;
+   if(observationStart>observationEnd)return {bars:series.items,observations:0,observationError:null};
+   const range={baseUrl,start:observationStart,end:observationEnd,asOf:now.toISOString()};
+   try{
+    const observed=mic?await fetchMkdObservations({...range,symbol:instrument.symbol,mic}):null;
+    if(observed&&observed.currency!==instrument.currency)throw Error('MKD benchmark currency mismatch');
+    const bars=observed?.bars??await fetchMkdObservationBars({...range,instrumentId:series.instrumentId,currency:instrument.currency});
+    return {bars:[...series.items,...bars],observations:bars.length,observationError:null};
+   }catch(e){
+    return {bars:series.items,observations:0,observationError:String(e)};
+   }
   }
-  const benchmarks=new Map<string,Awaited<ReturnType<typeof loadMkd>>>();
+  const benchmarks=new Map<string,Awaited<ReturnType<typeof loadMkd>>['bars']>();
   for(const [benchmarkCurrency,symbol] of Object.entries(BENCHMARK_BY_CURRENCY)){
    if(currency!==null&&
       benchmarkCurrency!==currency)continue;
    const reference=all.find(i=>i.symbol===symbol&&i.currency===benchmarkCurrency);
    if(mkdEnabled){
-    try{benchmarks.set(benchmarkCurrency,await loadMkd({symbol,currency:benchmarkCurrency}));}
+    try{
+     const reference=await loadMkd({symbol,currency:benchmarkCurrency},BENCHMARK_MIC[benchmarkCurrency]);
+     if(reference.observationError)console.warn('MKD benchmark observations unavailable',symbol,reference.observationError);
+     benchmarks.set(benchmarkCurrency,reference.bars);
+    }
     catch(e){console.warn('MKD benchmark unavailable',symbol,String(e));}
    }else if(reference){
     benchmarks.set(benchmarkCurrency,(await pool.query(BAR_SQL,[reference.id])).rows);
@@ -60,9 +80,14 @@ export async function GET(request:Request){
    }
    await Promise.all(batch.map(async i=>{
    let data=grouped.get(Number(i.id))??[];
-   let sourceError=null;
+   let sourceError=null, observationError=null, observations=0;
    if(mkdEnabled){
-    try{data=await loadMkd(i);}
+    try{
+     const series=await loadMkd(i);
+     data=series.bars;
+     observations=series.observations;
+     observationError=series.observationError;
+    }
     catch(e){sourceError=String(e);}
    }
    const last=data.at(-1);
@@ -84,7 +109,7 @@ export async function GET(request:Request){
     ...scan,...explain,benchmark:benchmark??null,
     ...(watch??{watchScore:null,watchStatus:'UNAVAILABLE',watchReasons:[],currentResistance:null,distanceToResistancePct:null,provisional:false,latestDaily:null,lastCompletedWeek:null}),
     eligible:!mkdEnabled&&!!explain.eligible&&!status,
-    ...(mkdEnabled?{source:'MKD_LEGACY_NON_PIT',paperEligible:false,executionAuthorized:false,sourceError}:{}),
+    ...(mkdEnabled?{source:observations?'MKD_OBSERVED_WITH_LEGACY':'MKD_LEGACY_NON_PIT',paperEligible:false,executionAuthorized:false,sourceError,observationError}:{}),
     stage:status?'DATA_UNAVAILABLE':explain.stage,
     stageRank:status?99:explain.stageRank,
     setupScore:status?0:explain.setupScore,
@@ -97,7 +122,7 @@ export async function GET(request:Request){
   }
   results.sort((a,b)=>a.stageRank-b.stageRank || b.setupScore-a.setupScore || a.symbol.localeCompare(b.symbol));
   return Response.json({asOf,benchmarkByCurrency:BENCHMARK_BY_CURRENCY,results,
-   ...(mkdEnabled?{source:'MKD_LEGACY_NON_PIT',executionAuthorized:false,benchmarkLastDay:Object.fromEntries([...benchmarks].map(([key,bars])=>[key,bars.at(-1)?.day??null]))}:{}),
+   ...(mkdEnabled?{source:'MKD_RESEARCH',executionAuthorized:false,benchmarkLastDay:Object.fromEntries([...benchmarks].map(([key,bars])=>[key,bars.at(-1)?.day??null]))}:{}),
    note:'Weekly Weinstein signals use completed ISO weeks and same-currency benchmarks. No broker orders.'});
  }catch(e){return Response.json({error:'Scanner unavailable',detail:String(e)},{status:503})}
 }
