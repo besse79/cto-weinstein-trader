@@ -16,18 +16,18 @@ const MAX_ASSETS_PER_READ=24; // Limit heap, avoid 1,100 sequential SQL requests
 
 export async function GET(request:Request){
  try{
-  // The complete scanner still covers all stored instruments by default.
-  // PAPER EUR calls scope it to only actionable EUR securities; this does
-  // not alter any Weinstein stage/stop/risk criterion.
+  // Keep rejected symbols visible in the MKD research inventory.
+  // The local scanner retains its established exclusions.
   const currency=new URL(request.url).searchParams.get('currency');
   if(currency!==null&&!['EUR','USD'].includes(currency))
    return Response.json({error:'Unsupported currency filter'},{status:400});
   const now=new Date(),asOf=parisClock(now).day;
+  const mkdEnabled=process.env.MKD_READ_ONLY_ENABLED==='true';
+  const excluded=mkdEnabled?[]:EXCLUDED_SYMBOLS;
   const all=(await pool.query(
    currency?"SELECT id,symbol,name,currency FROM instruments WHERE currency=$1 AND NOT (symbol = ANY($2::text[])) ORDER BY symbol":
    "SELECT id,symbol,name,currency FROM instruments WHERE currency IN ('EUR','USD') AND NOT (symbol = ANY($1::text[])) ORDER BY symbol",
-   currency?[currency,EXCLUDED_SYMBOLS]:[EXCLUDED_SYMBOLS])).rows;
-  const mkdEnabled=process.env.MKD_READ_ONLY_ENABLED==='true';
+   currency?[currency,excluded]:[excluded])).rows;
   const start=new Date(now.getTime()-730*86400000).toISOString().slice(0,10);
   const utcDay=now.toISOString().slice(0,10);
   const observationEnd=new Date(Date.parse(utcDay)-86400000).toISOString().slice(0,10);
@@ -81,7 +81,8 @@ export async function GET(request:Request){
    await Promise.all(batch.map(async i=>{
    let data=grouped.get(Number(i.id))??[];
    let sourceError=null, observationError=null, observations=0;
-   if(mkdEnabled){
+   const blocked=mkdEnabled&&EXCLUDED_SYMBOLS.includes(i.symbol);
+   if(mkdEnabled&&!blocked){
     try{
      const series=await loadMkd(i);
      data=series.bars;
@@ -101,7 +102,7 @@ export async function GET(request:Request){
    const noBenchmark=!comparison?.length;
    const staleBenchmark=benchmarkLag>10;
    const explain=explainSetup({...scan,lastClose:scan.lastCompletedClose});
-   const status=sourceError?'MKD_UNAVAILABLE':!last?'NO_DATA':stale?'STALE_DATA':noBenchmark?'NO_BENCHMARK':staleBenchmark?'STALE_BENCHMARK':null;
+   const status=blocked?'SOURCE_POLICY_BLOCKED':sourceError?'MKD_UNAVAILABLE':!last?'NO_DATA':stale?'STALE_DATA':noBenchmark?'NO_BENCHMARK':staleBenchmark?'STALE_BENCHMARK':null;
    const watch=status?null:assessWatch(data,scan,{asOf});
    results.push({
     id:i.id,symbol:i.symbol,name:i.name,currency:i.currency,
@@ -109,12 +110,12 @@ export async function GET(request:Request){
     ...scan,...explain,benchmark:benchmark??null,
     ...(watch??{watchScore:null,watchStatus:'UNAVAILABLE',watchReasons:[],currentResistance:null,distanceToResistancePct:null,provisional:false,latestDaily:null,lastCompletedWeek:null}),
     eligible:!mkdEnabled&&!!explain.eligible&&!status,
-    ...(mkdEnabled?{source:observations?'MKD_OBSERVED_WITH_LEGACY':'MKD_LEGACY_NON_PIT',paperEligible:false,executionAuthorized:false,sourceError,observationError}:{}),
+    ...(mkdEnabled?{source:blocked?null:observations?'MKD_OBSERVED_WITH_LEGACY':'MKD_LEGACY_NON_PIT',paperEligible:false,executionAuthorized:false,sourceError,observationError}:{}),
     stage:status?'DATA_UNAVAILABLE':explain.stage,
     stageRank:status?99:explain.stageRank,
     setupScore:status?0:explain.setupScore,
     signal:status??explain.signal,
-    reasons:status?[status==='MKD_UNAVAILABLE'?'Historique MKD indisponible':status==='NO_DATA'?'Aucun historique importé':
+    reasons:status?[status==='SOURCE_POLICY_BLOCKED'?'Instrument bloqué par le contrôle de provenance':status==='MKD_UNAVAILABLE'?'Historique MKD indisponible':status==='NO_DATA'?'Aucun historique importé':
       status==='STALE_DATA'?'Cours du titre périmé':
       status==='NO_BENCHMARK'?'Benchmark absent':'Benchmark périmé']:explain.reasons
    });
