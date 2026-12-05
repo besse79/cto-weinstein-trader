@@ -12,12 +12,12 @@ const BAR_SQL="SELECT day::text AS day,open::float8 AS open,high::float8 AS high
 const BATCH_SQL="SELECT instrument_id,day::text AS day,open::float8 AS open,high::float8 AS high,low::float8 AS low,close::float8 AS close,volume::int AS volume FROM candles WHERE instrument_id=ANY($1::bigint[]) AND day<=CURRENT_DATE ORDER BY instrument_id,day";
 const MAX_ASSETS_PER_READ=24; // Limit heap, avoid 1,100 sequential SQL requests.
 
-export async function GET(request?:Request){
+export async function GET(request:Request){
  try{
   // The complete scanner still covers all stored instruments by default.
   // PAPER EUR calls scope it to only actionable EUR securities; this does
   // not alter any Weinstein stage/stop/risk criterion.
-  const currency=request?new URL(request.url).searchParams.get('currency'):null;
+  const currency=new URL(request.url).searchParams.get('currency');
   if(currency!==null&&!['EUR','USD'].includes(currency))
    return Response.json({error:'Unsupported currency filter'},{status:400});
   const now=new Date(),asOf=parisClock(now).day;
@@ -33,15 +33,15 @@ export async function GET(request?:Request){
    return series.items;
   }
   const benchmarks=new Map<string,Awaited<ReturnType<typeof loadMkd>>>();
-  for(const [currency,symbol] of Object.entries(BENCHMARK_BY_CURRENCY)){
-   if(request&&new URL(request.url).searchParams.get('currency')!==null&&
-      new URL(request.url).searchParams.get('currency')!==currency)continue;
-   const reference=all.find(i=>i.symbol===symbol&&i.currency===currency);
+  for(const [benchmarkCurrency,symbol] of Object.entries(BENCHMARK_BY_CURRENCY)){
+   if(currency!==null&&
+      benchmarkCurrency!==currency)continue;
+   const reference=all.find(i=>i.symbol===symbol&&i.currency===benchmarkCurrency);
    if(mkdEnabled){
-    try{benchmarks.set(currency,await loadMkd({symbol,currency}));}
+    try{benchmarks.set(benchmarkCurrency,await loadMkd({symbol,currency:benchmarkCurrency}));}
     catch(e){console.warn('MKD benchmark unavailable',symbol,String(e));}
    }else if(reference){
-    benchmarks.set(currency,(await pool.query(BAR_SQL,[reference.id])).rows);
+    benchmarks.set(benchmarkCurrency,(await pool.query(BAR_SQL,[reference.id])).rows);
    }
   }
   const results:Array<Record<string,unknown> & {stageRank:number,setupScore:number,symbol:string}>=[];
