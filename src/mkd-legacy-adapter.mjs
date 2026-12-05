@@ -46,10 +46,10 @@ export function normalizeLegacyBars(payload,currency){
   return row;
  });
 }
-export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().toISOString().slice(0,10),fetchImpl=fetch,baseUrl}={}){
+export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().toISOString().slice(0,10),fetchImpl=fetch,baseUrl=''}={}){
  if(!symbolPattern.test(symbol)||!datePattern.test(start)||!datePattern.test(end)||start>end)
   throw Error('Invalid symbol or date range');
- const base=baseUrl===undefined?configuredBase():checkedBaseUrl(baseUrl);
+ const base=baseUrl?checkedBaseUrl(baseUrl):configuredBase();
  const info=await getJson('/v1/legacy/resolve?symbol='+encodeURIComponent(symbol),fetchImpl,base);
  if(info.symbol!==symbol||!info.instrument_id||!(/^[A-Z]{3}$/.test(info.currency)))
   throw Error('MKD symbol mapping mismatch');
