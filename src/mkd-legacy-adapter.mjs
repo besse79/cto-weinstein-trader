@@ -63,7 +63,7 @@ export async function fetchMkdLegacy(symbol,{start='2021-01-01',end=new Date().t
   items.push(...normalizeLegacyBars(page,info.currency));
  }
  for(let i=1;i<items.length;i++)if(items[i].day<=items[i-1].day)throw Error('MKD duplicate/unsorted dates');
- return {symbol,currency:info.currency,name:info.name,source:'MKD_LEGACY_NON_PIT',backtestEligible:false,items};
+ return {symbol,instrumentId:info.instrument_id,currency:info.currency,name:info.name,source:'MKD_LEGACY_NON_PIT',backtestEligible:false,items};
 }
 export function compareCandleSeries(local,mkd){
  const byDay=new Map(local.map(b=>[b.day,b]));
