@@ -7,8 +7,8 @@ const asOf='2026-11-16T12:00:00Z';
 function mock(currency='EUR'){
  return async url=>{
   const u=new URL(url),symbol=u.searchParams.get('symbol');
-  if(u.pathname==='/v1/instruments')return Response.json({symbol,mic:u.searchParams.get('mic'),currency:symbol==='SPY'?'USD':currency,instrument_id:'11111111-1111-1111-1111-111111111111'});
-  const items=Array.from({length:250},(_,i)=>{const date=new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10);return {date,currency,open:10,high:11,low:9,close:10,volume:100,provider:'fixture',revision:1,published_at:date+'T20:00:00Z',first_available_at:date+'T20:00:00Z'};});
+  if(u.pathname==='/v1/instruments')return Response.json({symbol,mic:u.searchParams.get('mic'),name:symbol,currency:symbol==='SPY'?'USD':currency,instrument_id:'11111111-1111-1111-1111-111111111111'});
+  const items=Array.from({length:250},(_,i)=>{const date=new Date(Date.UTC(2026,0,1+i)).toISOString().slice(0,10);return {date,currency,open:10,high:11,low:9,close:10,volume:100,provider:'yahoo',revision:1,published_at:date+'T20:00:00Z',first_available_at:date+'T20:00:00Z'};});
   return Response.json({instrument_id:'11111111-1111-1111-1111-111111111111',items});
  };
 }
