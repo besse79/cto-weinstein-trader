@@ -97,3 +97,20 @@ export function screenPaperCandidates(scanner,dashboard,{
    'The 1% stop risk is theoretical and may be exceeded by gaps or execution differences.'
   ]};
 }
+
+/**
+ * Keep the local PostgreSQL scanner out of the executable PAPER path while
+ * the deployment is configured for read-only MKD research. MKD previews are
+ * explicitly RESEARCH_ONLY and operational scanner parity is not approved.
+ */
+export function applyPaperDataSourceGate(screen,{mkdReadOnlyEnabled=false}={}){
+ if(!screen||!Array.isArray(screen.candidates))
+  throw new Error('Invalid paper source gate input');
+ if(mkdReadOnlyEnabled!==true)return screen;
+ const reason='MKD_RESEARCH_ONLY_LOCAL_DATA_NOT_VERIFIED';
+ return {...screen,mode:'RESEARCH_ONLY',paperEligible:false,executionAuthorized:false,
+  eligibleCount:0,executionBlockReasons:[reason],
+  candidates:screen.candidates.map(candidate=>({...candidate,eligible:false,orderAllowed:false,
+   quantity:0,reasons:[...new Set([...(candidate.reasons??[]),reason])],
+   orderReasons:[...new Set([...(candidate.orderReasons??[]),reason])]}))};
+}
