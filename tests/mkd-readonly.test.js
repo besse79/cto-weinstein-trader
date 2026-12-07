@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedBaseUrl,fetchMkdBars,fetchMkdFx,getPreviewBars,validateMkdBars,
+import {checkedBaseUrl,fetchMkdBars,fetchMkdObservations,fetchMkdFx,getPreviewBars,validateMkdBars,
   validateMkdFx,MkdInvalidData} from '../src/mkd-readonly.mjs';
 const asOf='2026-11-15T14:00:00Z';
 const now=Date.parse('2026-11-15T17:00:00Z');
@@ -8,14 +8,17 @@ const id='00000000-0000-4000-8000-000000000001';
 const instrument={instrument_id:id,symbol:'AC.PA',mic:'XPAR',
   name:'Accor',currency:'EUR'};
 const validBar={date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,
-  currency:'EUR',provider:'TEST_FREE_EOD',revision:1,
+  currency:'EUR',provider:'yahoo',revision:1,
   published_at:'2026-11-13T21:00:00Z',first_available_at:'2026-11-13T21:00:00Z'};
 const ok=(body,status=200)=>({ok:status>=200&&status<300,status,
   json:async()=>body});
 function mockFetch(url){
  const u=new URL(url);
  if(u.pathname==='/v1/instruments')return Promise.resolve(ok(instrument));
- if(u.pathname==='/v1/bars')return Promise.resolve(ok({instrument_id:id,items:[validBar]}));
+ if(u.pathname==='/v1/bars'){
+  assert.equal(u.searchParams.get('provider'),'yahoo');
+  return Promise.resolve(ok({instrument_id:id,items:[validBar]}));
+ }
  throw Error('Unexpected endpoint');
 }
 test('strict read-only MKD bars contract and as_of',async()=>{
@@ -24,6 +27,9 @@ test('strict read-only MKD bars contract and as_of',async()=>{
  assert.equal(result.source,'MKD');
  assert.equal(result.verified,true);
  assert.equal(result.bars[0].close,44);
+ assert.equal(result.bars[0].qualityStatus,'valid');
+ assert.equal(result.bars[0].provider,'yahoo');
+ assert.equal(result.bars[0].provenanceComplete,true);
  assert.equal(result.latest,'2026-11-13');
 });
 test('currency mismatch and Yahoo-type inconsistent candles reject without any fallback',()=>{
@@ -88,6 +94,45 @@ test('reject future as_of and unavailable FX, never infer a default price',async
  await assert.rejects(()=>fetchMkdFx({baseUrl:'http://mkd:8000',
   date:'2026-11-13',asOf:'2026-11-17T00:00:00Z',
   now,fetchImpl:async()=>{throw Error('Not called')}}),/Future MKD/);
+});
+
+test('staged observations preserve source/quality/time and never fabricate publish time or revision',async()=>{
+ const observedAt='2026-11-14T20:00:00Z';
+ const result=await fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+  start:'2026-11-13',end:'2026-11-13',asOf,now,
+  fetchImpl:async url=>{
+   const u=new URL(url);
+   if(u.pathname==='/v1/instruments')return ok(instrument);
+   if(u.pathname==='/v1/observations/bars')return ok({instrument_id:id,as_of:asOf,
+    point_in_time_verified:false,paper_eligible:false,items:[{
+     date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,currency:'EUR',
+     observed_at:observedAt,quality_status:'staged_unverified'}]});
+   throw Error('Unexpected endpoint '+u.pathname);
+  }});
+ const bar=result.bars[0];
+ assert.equal(result.source,'MKD');assert.equal(result.provider,null);
+ assert.equal(result.providerAvailable,false);
+ assert.equal(result.paperEligible,false);assert.equal(result.backtestEligible,false);
+ assert.equal(bar.qualityStatus,'staged_unverified');assert.equal(bar.observedAt,observedAt);
+ assert.equal(bar.provider,null);
+ assert.equal(bar.firstAvailableAt,observedAt);assert.equal(bar.publishedAt,null);
+ assert.equal(bar.revision,null);assert.equal(bar.provenanceComplete,false);
+ assert.ok(bar.blockedReasons.includes('PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
+ assert.ok(bar.blockedReasons.includes('PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
+});
+
+test('staged observation timestamp cannot be future or on/after its session date',async()=>{
+ for(const observed_at of ['2026-11-16T18:00:00Z','2026-11-13T23:59:59Z']){
+  await assert.rejects(()=>fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+   start:'2026-11-13',end:'2026-11-13',asOf,now,
+   fetchImpl:async url=>{
+    const u=new URL(url);
+    if(u.pathname==='/v1/instruments')return ok(instrument);
+    return ok({instrument_id:id,point_in_time_verified:false,paper_eligible:false,items:[{
+     date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,currency:'EUR',
+     observed_at,quality_status:'staged_unverified'}]});
+   }}),/Invalid MKD observation/);
+ }
 });
 
 test('out-of-order MKD bars fail closed',()=>{

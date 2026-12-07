@@ -5,7 +5,9 @@ import {explainSetup} from '../../../src/weinstein-explain.mjs';
 import {fetchMkdObservations,fetchMkdObservationBars} from '../../../src/mkd-readonly.mjs';
 import {fetchMkdLegacy} from '../../../src/mkd-legacy-adapter.mjs';
 import {assessWatch} from '../../../src/weinstein-watch.mjs';
+import {scanMkdUniverse} from '../../../src/mkd-universe.mjs';
 export const dynamic='force-dynamic';
+const mkdSnapshotCache=new Map<string,{expiresAt:number,promise:Promise<any>}>();
 
 const BENCHMARK_BY_CURRENCY:Record<string,string>={EUR:'EXSA.DE',USD:'SPY'};
 const BENCHMARK_MIC:Record<string,string>={EUR:'XETR',USD:'ARCX'};
@@ -32,6 +34,22 @@ export async function GET(request:Request){
   const utcDay=now.toISOString().slice(0,10);
   const observationEnd=new Date(Date.parse(utcDay)-86400000).toISOString().slice(0,10);
   const baseUrl=process.env.MKD_API_URL;
+  if(mkdEnabled){
+   const cacheKey=currency??'all',cached=mkdSnapshotCache.get(cacheKey);
+   let snapshot;
+   if(cached&&cached.expiresAt>Date.now())snapshot=await cached.promise;
+   else{
+    const promise=scanMkdUniverse({instruments:all.map((i:{id:number,symbol:string,name:string,currency:string})=>({
+     id:i.id,symbol:i.symbol,name:i.name,currency:i.currency})),baseUrl,
+     start:new Date(now.getTime()-1095*86400000).toISOString().slice(0,10),
+     end:observationEnd,asOf:now.toISOString(),now:now.getTime(),concurrency:12});
+    mkdSnapshotCache.set(cacheKey,{expiresAt:Date.now()+5*60_000,promise});
+    try{snapshot=await promise}catch(error){mkdSnapshotCache.delete(cacheKey);throw error;}
+   }
+   return Response.json({...snapshot,benchmarkByCurrency:BENCHMARK_BY_CURRENCY,
+    note:'Univers scanné via les seuls endpoints MKD versionnés en lecture seule. Les observations staged sans fournisseur ni published_at restent exclues du PAPER; aucun fallback legacy et aucun ordre courtier.'},
+    {headers:{'Cache-Control':'no-store'}});
+  }
   async function loadMkd(instrument:{symbol:string,currency:string},mic?:string){
    const series=await fetchMkdLegacy(instrument.symbol,{start,end:asOf,baseUrl});
    if(series.currency!==instrument.currency)throw Error('MKD currency mismatch');
