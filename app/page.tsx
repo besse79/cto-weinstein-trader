@@ -131,7 +131,7 @@ export default function Home(){
   const j=await r.json();setMessage(j.ok?'Vente paper enregistrée':j.error||'Erreur');await load();
  }
  return <main>
-  <header><div><h1>CTO Weinstein Trader</h1><small>Stratégie Weinstein · Yahoo Finance (cours non officiels) · Simulation interne</small></div><span className="badge">PAPER ONLY</span></header>
+  <header><div><h1>CTO Weinstein Trader</h1><small>{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Stratégie Weinstein · MarketDataHub en lecture seule · simulation interne':'Stratégie Weinstein · Yahoo Finance (cours non officiels) · simulation interne'}</small></div><span className="badge">PAPER ONLY</span></header>
   <nav><button className={tab===0?'active':''} onClick={()=>setTab(0)}>01 · Trades du matin</button><button className={tab===1?'active':''} onClick={()=>setTab(1)}>02 · Portefeuille</button><button className={tab===2?'active':''} onClick={()=>{setTab(2);void loadPortfolioBacktest()}}>03 · Backtest V4</button><button title="Recharge les données locales affichées, sans contacter Yahoo Finance" onClick={()=>{void load();void loadPaperCandidates();void loadMarketStatus();if(tab===2)void loadPortfolioBacktest()}}>Actualiser l’affichage</button></nav>
   
   {message&&<div className="notice" role="status">{message}</div>}
@@ -143,9 +143,9 @@ export default function Home(){
   </div>}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
   {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Aucune opération n'est déclenchée automatiquement.</p><div className="table" style={{padding:16,marginBottom:16}}>
-    <h3>Univers de surveillance — actions françaises</h3>
-    <p className="muted">24 actions et deux benchmarks. Imports manuels disponibles par lots de six. Collecte quotidienne programmée en arrière-plan lorsque Docker fonctionne. Analyse de la semaine clôturée le vendredi consultable le samedi et le dimanche après synchronisation des cours. Aucun compte de courtage. Les symboles ajoutés doivent être confirmés par les données Yahoo lors de leur premier import.</p>
-    <label>Lot à synchroniser
+    <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
+    <p className="muted">{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Scanner raccordé aux endpoints MKD versionnés en lecture seule. La couverture, la qualité et les exclusions apparaissent dans le tableau. La source MKD observée n’autorise pas d’ordre tant que sa provenance reste incomplète.':'Collecte quotidienne et surveillance selon les sources gratuites configurées. Aucun compte de courtage.'}</p>
+    {scanSummary?.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
       <select value={batchIndex} onChange={e=>setBatchIndex(Number(e.target.value))} style={{margin:10,padding:8}}>
        {batches.map((b,i)=><option key={b.id} value={i}>{b.name} ({b.symbols.length} titres)</option>)}
       </select>
@@ -158,6 +158,7 @@ export default function Home(){
       {syncBusy?'Import en cours…':'Importer tous les lots (manuel)'}
     </button>
     <p className="muted">Chaque import est atomique pour le lot sélectionné. Si un symbole échoue, aucune donnée de ce lot n'est écrite. Source Yahoo non officielle ; usage personnel et conditions du fournisseur à respecter.</p>
+    </>}
    </div>
    {marketStatus&&<div className="chart-panel">
     <h3>Collecte automatique et historiques</h3>
