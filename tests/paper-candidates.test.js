@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {screenPaperCandidates} from '../src/paper-candidates.mjs';
+import {applyPaperDataSourceGate,screenPaperCandidates} from '../src/paper-candidates.mjs';
 
 const friday='2026-11-13',monday='2026-11-16';
 const make=(symbol='AC.PA',options={})=>({
@@ -126,4 +126,19 @@ test('missing or malformed holdings cannot authorize PAPER screening',()=>{
   assert.throws(()=>screenPaperCandidates(scan([make()]),{...account,positions},
    {asOf:monday,benchmarkDay:friday}),/Invalid paper screening input/);
  }
+});
+
+test('MKD research-only mode cannot turn local PostgreSQL candles into PAPER entries',()=>{
+ const screened=run([make()]);
+ assert.equal(screened.candidates[0].eligible,true);
+ const blocked=applyPaperDataSourceGate(screened,{mkdReadOnlyEnabled:true});
+ assert.equal(blocked.mode,'RESEARCH_ONLY');
+ assert.equal(blocked.paperEligible,false);
+ assert.equal(blocked.executionAuthorized,false);
+ assert.equal(blocked.eligibleCount,0);
+ assert.equal(blocked.candidates[0].eligible,false);
+ assert.equal(blocked.candidates[0].orderAllowed,false);
+ assert.equal(blocked.candidates[0].quantity,0);
+ assert.ok(blocked.candidates[0].reasons.includes('MKD_RESEARCH_ONLY_LOCAL_DATA_NOT_VERIFIED'));
+ assert.equal(applyPaperDataSourceGate(screened,{mkdReadOnlyEnabled:false}),screened);
 });

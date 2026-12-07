@@ -17,6 +17,10 @@ export async function POST(request:NextRequest){
  const symbol=(body as Record<string,unknown>).symbol;
  if(typeof symbol!=='string'||!/^[A-Z0-9.\-]{1,24}$/.test(symbol))
   return Response.json({error:'Invalid symbol'},{status:400});
+ if(process.env.MKD_READ_ONLY_ENABLED==='true')
+  return Response.json({error:'MKD is research-only until the operational scanner has verified source provenance',
+   mode:'RESEARCH_ONLY',executionAuthorized:false,
+   reasons:['MKD_RESEARCH_ONLY_LOCAL_DATA_NOT_VERIFIED']},{status:409});
  try{
   const state=await computeCandidates();
   if(state.orderWindowOpen!==true)
