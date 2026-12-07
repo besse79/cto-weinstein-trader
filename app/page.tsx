@@ -5,7 +5,8 @@ type Signal={id:number;symbol:string;name:string;currency:string;status:string;l
 type Position={id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
 type Order={id:number;symbol:string;side:string;qty:number;price:number;fee:number;created_at:string};
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
-type Scan={id:number;symbol:string;name:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number};
+type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
+type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
 type PortfolioBacktest={initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
 type PaperCandidate={id:number;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[]};
 type PaperCandidates={mode:string;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string;candidates:PaperCandidate[];limitations:string[]};
@@ -14,7 +15,7 @@ type MarketStatus={coverage:{instruments:number;with_history:number;needing_hist
 type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];error?:string};
 const euro=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 export default function Home(){
- const [tab,setTab]=useState(0),[data,setData]=useState<Dashboard|null>(null),[scans,setScans]=useState<Scan[]>([]),[token,setToken]=useState(''),[message,setMessage]=useState('');
+ const [tab,setTab]=useState(0),[data,setData]=useState<Dashboard|null>(null),[scans,setScans]=useState<Scan[]>([]),[scanSummary,setScanSummary]=useState<ScanSummary|null>(null),[token,setToken]=useState(''),[message,setMessage]=useState('');
  const [paperCandidates,setPaperCandidates]=useState<PaperCandidates|null>(null),[paperError,setPaperError]=useState(''),[paperBusy,setPaperBusy]=useState(false),[paperOrderBusy,setPaperOrderBusy]=useState(false);
  const [marketStatus,setMarketStatus]=useState<MarketStatus|null>(null);
  const [indexCoverage,setIndexCoverage]=useState<IndexCoverage|null>(null);
@@ -27,7 +28,7 @@ export default function Home(){
     fetch('/api/universe',{cache:'no-store'})
   ]);
   const [j,scanned,universe]=await Promise.all([r.json(),s.json(),u.json()]);
-  setData(j);setScans(Array.isArray(scanned.results)?scanned.results:[]);
+  setData(j);setScans(Array.isArray(scanned.results)?scanned.results:[]);setScanSummary(scanned);
   setBatches(Array.isArray(universe.batches)?universe.batches:[]);
  }catch{setMessage('API indisponible')}}
  async function loadPaperCandidates(){
@@ -135,6 +136,11 @@ export default function Home(){
   
   {message&&<div className="notice" role="status">{message}</div>}
   {data?.error&&<div className="notice" role="alert">PostgreSQL indisponible : {data.error}</div>}
+  {scanSummary?.source==='MKD_VERSIONED_READ_ONLY'&&<div className="notice" role="status">
+   Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} exclus de PAPER · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
+   Les observations staged sans fournisseur, published_at et révision exposés restent en recherche uniquement. Aucun ordre réel ni ordre PAPER automatique n’est autorisé par cette source.
+   <small>{Object.entries(scanSummary.benchmarks??{}).map(([currency,b])=>`${currency}: ${b.symbol} ${b.qualityStatus}, dernière séance ${b.latest??'absente'} (${b.barCount} barres)`).join(' · ')}</small>
+  </div>}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
   {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Aucune opération n'est déclenchée automatiquement.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — actions françaises</h3>
@@ -216,10 +222,12 @@ export default function Home(){
     <button className={screenView==='MISSING'?'active':''} onClick={()=>setScreenView('MISSING')}>Données absentes / périmées ({missingScans.length})</button>
    </div>
    <div className="table"><table>
-    <thead><tr><th>Valeur</th><th>Dernier cours</th><th>MM30</th><th>Écart résistance</th><th>Pente MM30</th><th>Volume ×</th><th>Force relative</th><th>Veille / cassure provisoire</th><th>Score veille</th><th>Signal hebdo</th><th>Raisons / contrôles</th></tr></thead>
+    <thead><tr><th>Valeur</th><th>Source / qualité</th><th>Couverture</th><th>Dernier cours</th><th>MM30</th><th>Écart résistance</th><th>Pente MM30</th><th>Volume ×</th><th>Force relative</th><th>Veille / cassure provisoire</th><th>Score veille</th><th>Signal hebdo</th><th>Motifs d’exclusion</th></tr></thead>
     <tbody>
      {visibleScans.length?visibleScans.map(s=><tr key={s.id}>
       <td><Link className="instrument-link" href={'/instrument/'+encodeURIComponent(s.symbol)}>{s.name} ↗</Link><small>{s.symbol} · {s.last?.day??'Non importé'}</small></td>
+      <td>{s.source??'—'}<small>{s.qualityStatus??'qualité inconnue'} · {s.providerAvailable?s.provider:'fournisseur non exposé'}</small></td>
+      <td>{s.coverage?.barCount??'—'} barres<small>{s.coverage?.firstDay??'—'} → {s.coverage?.lastDay??'—'}</small></td>
       <td>{euro(s.last?.close)}</td>
       <td>{euro(s.ma30)}</td>
       <td>{s.resistanceDistancePct==null?'—':s.resistanceDistancePct.toFixed(1)+' %'}</td>
@@ -234,8 +242,8 @@ export default function Home(){
         s.signal==='PHASE1_LATE'?'FIN DE PHASE 1':
         s.signal==='PHASE1_BASE'?'BASE EN FORMATION':s.signal}
         <small>Score indicatif : {s.setupScore??0}/100</small></td>
-      <td style={{maxWidth:300}}>{s.reasons?.length?s.reasons.map((reason,i)=><small key={i}>• {reason}</small>):'—'}</td>
-     </tr>):<tr><td colSpan={11}>Aucun titre dans cette catégorie avec les données disponibles.</td></tr>}
+      <td style={{maxWidth:300}}>{s.reasons?.length?s.reasons.map((reason,i)=><small key={i}>• {reason}</small>):s.exclusionReason??'—'}</td>
+     </tr>):<tr><td colSpan={13}>Aucun titre dans cette catégorie avec les données disponibles.</td></tr>}
     </tbody></table></div>
    <p className="muted">Classement indicatif sur semaines clôturées et benchmark de même devise. Le score de veille classe les configurations proches, sans représenter une probabilité ni autoriser un achat. Une cassure quotidienne en cours de semaine reste provisoire ; seule la clôture hebdomadaire peut confirmer la phase 2.</p>
    </section>:tab===2?<section>

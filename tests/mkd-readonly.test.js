@@ -110,12 +110,15 @@ test('staged observations preserve source/quality/time and never fabricate publi
    throw Error('Unexpected endpoint '+u.pathname);
   }});
  const bar=result.bars[0];
- assert.equal(result.source,'MKD');assert.equal(result.provider,'yahoo');
+ assert.equal(result.source,'MKD');assert.equal(result.provider,null);
+ assert.equal(result.providerAvailable,false);
  assert.equal(result.paperEligible,false);assert.equal(result.backtestEligible,false);
  assert.equal(bar.qualityStatus,'staged_unverified');assert.equal(bar.observedAt,observedAt);
+ assert.equal(bar.provider,null);
  assert.equal(bar.firstAvailableAt,observedAt);assert.equal(bar.publishedAt,null);
  assert.equal(bar.revision,null);assert.equal(bar.provenanceComplete,false);
  assert.ok(bar.blockedReasons.includes('PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
+ assert.ok(bar.blockedReasons.includes('PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
 });
 
 test('staged observation timestamp cannot be future or on/after its session date',async()=>{

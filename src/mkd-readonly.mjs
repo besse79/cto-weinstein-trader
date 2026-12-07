@@ -157,7 +157,7 @@ export async function fetchMkdObservations({baseUrl,symbol,mic,start,end,asOf,fe
  if(dateDay(start)>dateDay(end)||end>=asOf.slice(0,10))throw new MkdInvalidData('Invalid observation range');
  const inst=await fetchMkdInstrument({baseUrl,symbol,mic,asOf,fetchImpl,now});
  const bars=await fetchMkdObservationBars({baseUrl,instrumentId:inst.instrumentId,currency:inst.currency,start,end,asOf,fetchImpl,now});
- return {...inst,source:'MKD',provider:'yahoo',qualityStatus:'staged_unverified',bars,
+ return {...inst,source:'MKD',provider:null,providerAvailable:false,qualityStatus:'staged_unverified',bars,
   latest:bars.at(-1)?.day??null,verified:false,paperEligible:false,backtestEligible:false,
   warning:'Données non certifiées — simulation uniquement.'};
 }
@@ -187,10 +187,11 @@ export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,sta
   // Do not synthesize published_at or a revision: clients can display this
   // research row, but provenance-sensitive PAPER execution stays blocked.
   return {day,open:prices[0],high:prices[1],low:prices[2],close:prices[3],
-   volume:b.volume,currency:b.currency,provider:'yahoo',revision:null,
+   volume:b.volume,currency:b.currency,provider:null,revision:null,
    qualityStatus:'staged_unverified',source:'MKD',observedAt,
    firstAvailableAt:observedAt,publishedAt:null,provenanceComplete:false,
    backtestEligible:false,paperEligible:false,
-   blockedReasons:['PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']};
+  blockedReasons:['PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS',
+   'PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']};
  });
 }
