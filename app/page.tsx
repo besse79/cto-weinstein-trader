@@ -11,7 +11,7 @@ type PortfolioBacktest={initialCash:number;finalCash:number;finalEquity:number;r
 type PaperCandidate={id:number;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[]};
 type PaperCandidates={mode:string;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string;candidates:PaperCandidate[];limitations:string[]};
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
-type MarketStatus={coverage:{instruments:number;with_history:number;needing_history:number;recent:number};jobs:{job_type:string;business_day:string;status:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string}[];schedule:{timezone:string;eur:string;usd:string}};
+type MarketStatus={source:string;dataState:string;latestDay:string|null;scheduler:{active:boolean;state:'ACTIVE'|'ABSENT'};activeJobCount:number;staleRunningRecordCount:number;coverage:{instruments:number;with_history:number;needing_history:number;recent:number;latest_day:string|null};jobs:{job_type:string;business_day:string;status:string;presentedStatus:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string;finished_at:string|null}[];schedule:{timezone:string;eur:string;usd:string}};
 type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];error?:string};
 const euro=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 export default function Home(){
@@ -161,12 +161,19 @@ export default function Home(){
     </>}
    </div>
    {marketStatus&&<div className="chart-panel">
-    <h3>Collecte automatique et historiques</h3>
+    <h3>Historique local PostgreSQL — distinct du scanner MKD</h3>
     <p>Instruments suivis : <strong>{marketStatus.coverage.instruments}</strong> · Historiques suffisants : <strong>{marketStatus.coverage.with_history}</strong> · Historiques à compléter : <strong>{marketStatus.coverage.needing_history}</strong> · Cours récents : <strong>{marketStatus.coverage.recent}</strong></p>
-    <p className="muted">Mise à jour Europe : 20 h 45 · USA : 23 h 45 (heure de Paris, jours ouvrés). Collecte active seulement lorsque Docker/WSL fonctionne.</p>
-    {marketStatus.jobs.length?<div className="table"><table><thead><tr><th>Dernier traitement</th><th>Date</th><th>État</th><th>Actions mises à jour</th><th>Échecs</th></tr></thead><tbody>
-     {marketStatus.jobs.slice(0,5).map((j,i)=><tr key={i}><td>{j.job_type}</td><td>{j.business_day}</td><td>{j.status}</td><td>{j.succeeded_symbols}</td><td>{j.failed_symbols}</td></tr>)}
-    </tbody></table></div>:<p className="muted">Aucun traitement planifié enregistré. Vérifier que le conteneur de collecte est démarré.</p>}
+    <div className="notice" role={marketStatus.dataState==='STALE_OR_NO_RECENT_DATA'?'alert':'status'}>
+     {marketStatus.dataState==='STALE_OR_NO_RECENT_DATA'
+      ?`Données locales périmées : ${marketStatus.coverage.recent} cours récents selon la fenêtre existante de 4 jours. Dernière séance locale : ${marketStatus.latestDay??'inconnue'}.`
+      :`Données locales : ${marketStatus.coverage.recent} instruments ont un cours dans la fenêtre existante de 4 jours; dernière séance locale : ${marketStatus.latestDay??'inconnue'}.`}
+     {' '}Scheduler local : {marketStatus.scheduler.state==='ABSENT'?'absent':'actif'} · {marketStatus.activeJobCount} job(s) en cours.
+     {marketStatus.staleRunningRecordCount>0&&` ${marketStatus.staleRunningRecordCount} ligne(s) « RUNNING » en base sont historiques et ne représentent pas un processus actif.`}
+    </div>
+    <p className="muted">Horaires nominaux : Europe {marketStatus.schedule.eur} · USA {marketStatus.schedule.usd} ({marketStatus.schedule.timezone}). {marketStatus.scheduler.state==='ABSENT'?'Aucune collecte locale n’est programmée actuellement; aucun prochain traitement n’est garanti.':'Le scheduler est déclaré actif.'} Ces compteurs décrivent l’historique local, pas la couverture MKD affichée au-dessus.</p>
+    {marketStatus.jobs.length?<div className="table"><table><thead><tr><th>Traitement enregistré</th><th>Date de séance</th><th>État présenté</th><th>Actions mises à jour</th><th>Échecs</th></tr></thead><tbody>
+     {marketStatus.jobs.slice(0,5).map((j,i)=><tr key={i}><td>{j.job_type}<small>{j.started_at}</small></td><td>{j.business_day}</td><td>{j.presentedStatus==='STALE_RECORD_NO_SCHEDULER'?'STATUT DB PÉRIMÉ — aucun job en cours':j.presentedStatus}</td><td>{j.succeeded_symbols}</td><td>{j.failed_symbols}</td></tr>)}
+    </tbody></table></div>:<p className="muted">Aucun enregistrement de traitement dans l’historique local.</p>}
    </div>}
    {indexCoverage?.status==='OBSERVED'&&<div className="chart-panel">
     <h3>Couverture des univers étendus</h3>
