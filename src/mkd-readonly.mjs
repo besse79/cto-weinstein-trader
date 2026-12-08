@@ -20,7 +20,8 @@ const utcTime=v=>{
  return time;
 };
 function dateDay(x){
- if(typeof x!=='string'||!DAY.test(x)||new Date(x+'T12:00:00Z').toISOString().slice(0,10)!==x)
+ const time=typeof x==='string'?Date.parse(x+'T12:00:00Z'):NaN;
+ if(typeof x!=='string'||!DAY.test(x)||!Number.isFinite(time)||new Date(time).toISOString().slice(0,10)!==x)
   throw new MkdInvalidData('Invalid ISO session date');
  return x;
 }

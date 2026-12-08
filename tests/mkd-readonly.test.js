@@ -38,6 +38,10 @@ test('currency mismatch and Yahoo-type inconsistent candles reject without any f
  assert.throws(()=>validateMkdBars({items:[{...validBar,high:43}]},{
    currency:'EUR',asOf,start:'2026-11-13',end:'2026-11-13'}),MkdInvalidData);
 });
+test('malformed calendar dates fail as MKD validation errors, not date-conversion exceptions',()=>{
+ assert.throws(()=>validateMkdBars({items:[{...validBar,date:'2026-99-99'}]}, {
+  currency:'EUR',asOf,start:'2026-11-13',end:'2026-11-13'}),MkdInvalidData);
+});
 test('unpublished future prices rejected at point in time',()=>{
  assert.throws(()=>validateMkdBars({items:[{...validBar,
    first_available_at:'2026-11-16T14:00:00Z'}]},{

@@ -18,6 +18,29 @@ test('certified MKD scan stays explicitly research-only',async()=>{
  assert.equal(result.source,'MKD');assert.equal(result.paperEligible,false);
  assert.equal(result.executionAuthorized,false);assert.equal(result.result.paperEligible,false);
 });
+test('stale research bars cannot retain an actionable technical signal',async()=>{
+ const result=await scanMkdResearch({...args,fetchImpl:mock()});
+ assert.equal(result.result.signal,'STALE_DATA');
+ assert.equal(result.result.eligible,false);
+ assert.equal(result.result.stage,'DATA_UNAVAILABLE');
+ assert.equal(result.result.watchStatus,'UNAVAILABLE');
+ assert.equal(result.result.paperEligible,false);
+});
+test('empty observation history reports NO_DATA instead of a technical setup',async()=>{
+ const empty=async url=>{
+  const u=new URL(url),symbol=u.searchParams.get('symbol');
+  if(u.pathname==='/v1/instruments')return Response.json({symbol,mic:u.searchParams.get('mic'),name:symbol,
+   currency:'EUR',instrument_id:'11111111-1111-1111-1111-111111111111'});
+  if(u.pathname==='/v1/observations/bars')return Response.json({instrument_id:'11111111-1111-1111-1111-111111111111',
+   paper_eligible:false,point_in_time_verified:false,items:[]});
+  throw Error('Unexpected endpoint '+u.pathname);
+ };
+ const result=await scanMkdResearch({...args,observed:true,fetchImpl:empty});
+ assert.equal(result.result.signal,'NO_DATA');
+ assert.equal(result.result.eligible,false);
+ assert.equal(result.result.reasons[0],'NO_DATA');
+ assert.equal(result.result.paperEligible,false);
+});
 test('cross-currency benchmark fails closed',async()=>{
  await assert.rejects(scanMkdResearch({...args,benchmarkSymbol:'SPY',fetchImpl:mock()}));
 });
