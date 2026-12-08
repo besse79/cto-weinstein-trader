@@ -11,6 +11,7 @@ test('a stale database RUNNING record is not presented as a live job when schedu
  assert.equal(status.dataState,'STALE_OR_NO_RECENT_DATA');
  assert.equal(status.latestDay,'2026-12-04');
  assert.equal(status.scheduler.state,'ABSENT');
+ assert.match(status.schedulerMessage,/Scheduler local absent/);
  assert.equal(status.activeJobCount,0);
  assert.equal(status.staleRunningRecordCount,1);
  assert.equal(status.jobs[0].status,'RUNNING');
@@ -28,6 +29,7 @@ test('recent-data label uses only the existing database coverage count',()=>{
 test('an explicitly provisioned scheduler keeps RUNNING status distinct from stale records',()=>{
  const status=presentLocalCollectionStatus({coverage,jobs,schedulerActive:true});
  assert.equal(status.scheduler.state,'ACTIVE');
+ assert.match(status.schedulerMessage,/déclaré actif/);
  assert.equal(status.activeJobCount,1);
  assert.equal(status.staleRunningRecordCount,0);
  assert.equal(status.jobs[0].presentedStatus,'RUNNING');

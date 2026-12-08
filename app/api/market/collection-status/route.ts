@@ -26,7 +26,7 @@ export async function GET(){
    schedulerActive:process.env.WEINSTEIN_LOCAL_SCHEDULER_ACTIVE==='true'});
   return Response.json({coverage:coverage.rows[0],...localStatus,
    schedule:{timezone:'Europe/Paris',eur:'20:45 weekdays',usd:'23:45 weekdays'},
-   reminder:'The Docker scheduler only executes while the Docker engine is running; no broker orders.'},{
+   reminder:localStatus.schedulerMessage},{
     headers:{'Cache-Control':'no-store'}
    });
  }catch(e){return Response.json({error:'Market automation status unavailable',detail:String(e)},{status:503})}

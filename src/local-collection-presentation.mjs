@@ -10,6 +10,9 @@ export function presentLocalCollectionStatus({coverage,jobs,schedulerActive=fals
   dataState:hasRecentData?'RECENT_BY_EXISTING_4_DAY_RULE':'STALE_OR_NO_RECENT_DATA',
   latestDay:coverage.latest_day??null,
   scheduler:{active:schedulerActive,state:schedulerActive?'ACTIVE':'ABSENT'},
+  schedulerMessage:schedulerActive
+   ?'Le scheduler local est déclaré actif par cette release.'
+   :'Scheduler local absent; les statuts de traitement en base sont historiques, pas un heartbeat.',
   activeJobCount:schedulerActive?running.length:0,
   staleRunningRecordCount:schedulerActive?0:running.length,
   jobs:jobs.map(job=>({...job,
