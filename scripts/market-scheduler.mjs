@@ -1,13 +1,14 @@
 import pg from 'pg';
 import {parisClock,selectMarketBatches} from '../src/market-collection-plan.mjs';
+import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan} from '../src/mkd-scan-persistence.mjs';
 
 const connectionString=process.env.DATABASE_URL;
 const secret=process.env.APP_TOKEN;
 const base='http://web:3000';
 const maxSymbols=120; // Free-source daily traffic bound. Larger universes rotate.
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-if(process.env.MKD_READ_ONLY_ENABLED==='true')throw Error('Legacy Yahoo scheduler disabled in MKD mode; use the shared market pipeline');
 if(!connectionString||!secret)throw Error('Scheduler needs internal database and APP_TOKEN');
+const mkdReadOnly=process.env.MKD_READ_ONLY_ENABLED==='true';
 
 const pool=new pg.Pool({connectionString,max:2,connectionTimeoutMillis:8000});
 const minuteTime=(clock,at)=>clock.minute>=Number(at.slice(0,2))*60+Number(at.slice(3,5));
@@ -108,20 +109,49 @@ async function waitForService(){
  }
  throw Error('Web service unavailable after startup');
 }
+async function executeMkdScan(clock){
+ const client=await pool.connect();let leased=false;
+ try{
+  leased=await acquireMkdScanLease(client);
+  if(!leased)return;
+  const existing=await client.query(`SELECT status,attempt_count,started_at FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
+  const prior=existing.rows[0];
+  if(!shouldRetryMkdScan(prior))return;
+  const scan=await request('/api/scanner'); // GET only; never calls sync, paper-entry or order routes.
+  const expectedCount=Number(scan?.counts?.total);
+  if(!Number.isInteger(expectedCount)||expectedCount<1||!Array.isArray(scan.results))
+   throw Error('MKD_SCAN_RESULT_COUNT_INVALID');
+  const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount});
+  process.stdout.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' '+result.status+' ('+result.rows+'/'+result.expected+')\n');
+ }catch(error){
+  const why=safeError(error);
+  await recordMkdScanFailure(client,{businessDay:clock.day,error:why}).catch(persistError=>
+   process.stderr.write(fmt()+' MKD_READ_ONLY_SCAN persistence error: '+safeError(persistError)+'\n'));
+  process.stderr.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' FAILED: '+why+'\n');
+ }finally{
+  if(leased)await releaseMkdScanLease(client).catch(()=>{});
+  client.release();
+ }
+}
 let running=false;
 async function tick(){
  if(running)return;
  running=true;
  try{
   const clock=parisClock();
-  await execute('BOOTSTRAP',clock);
-  if(dayOfWeek(clock)&&minuteTime(clock,'20:45'))await execute('EU_CLOSE',clock);
-  if(dayOfWeek(clock)&&minuteTime(clock,'23:45'))await execute('US_CLOSE',clock);
+  if(mkdReadOnly){
+   if(isMkdScanWindow(clock))await executeMkdScan(clock);
+  }else{
+   await execute('BOOTSTRAP',clock);
+   if(dayOfWeek(clock)&&minuteTime(clock,'20:45'))await execute('EU_CLOSE',clock);
+   if(dayOfWeek(clock)&&minuteTime(clock,'23:45'))await execute('US_CLOSE',clock);
+  }
  }catch(e){process.stderr.write(fmt()+' scheduler: '+safeError(e)+'\n')}
  finally{running=false}
 }
 await waitForService();
-process.stdout.write(fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
+process.stdout.write(mkdReadOnly?fmt()+' MKD read-only scanner ready; weekdays from 06:00 Europe/Paris; PAPER and market collection disabled\n':fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
+if(process.argv.includes('--once')&&mkdReadOnly){await executeMkdScan(parisClock());await pool.end();process.exit(0)}
 await tick();
 if(process.argv.includes('--once')){
  await pool.end();process.exit(0);

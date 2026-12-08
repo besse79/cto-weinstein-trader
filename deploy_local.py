@@ -111,6 +111,7 @@ def main():
             ("002", "002_currency_benchmarks.sql"),
             ("003", "003_french_large_caps.sql"),
             ("004", "004_market_collection.sql"),
+            ("005", "005_mkd_scanner_runs.sql"),
         ]:
             migration = ROOT / "sql/migrations" / filename
             if not migration.is_file():

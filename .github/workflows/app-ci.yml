@@ -45,8 +45,13 @@ jobs:
       PGHOST: localhost
       PGUSER: trader
       PGDATABASE: trader
+      DATABASE_URL: postgres://trader:test-password@localhost:5432/trader
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
       - name: Initialize schema and validate initial portfolio
         run: |
           psql -v ON_ERROR_STOP=1 -f sql/init.sql
@@ -56,6 +61,13 @@ jobs:
           psql -v ON_ERROR_STOP=1 -Atc "SELECT COUNT(*) FROM instruments" | grep -Fx 6
       - name: Verify schema initialization is idempotent
         run: psql -v ON_ERROR_STOP=1 -f sql/init.sql
+      - name: Apply scanner audit migration twice and test persisted daily scan safety
+        run: |
+          for migration in 002_currency_benchmarks.sql 003_french_large_caps.sql 004_market_collection.sql 005_mkd_scanner_runs.sql; do
+            psql -v ON_ERROR_STOP=1 -f "sql/migrations/$migration"
+          done
+          psql -v ON_ERROR_STOP=1 -f sql/migrations/005_mkd_scanner_runs.sql
+          node tests/mkd-scan-postgres.mjs
   docker-paper-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 12
