@@ -46,6 +46,8 @@ jobs:
       PGUSER: trader
       PGDATABASE: trader
       DATABASE_URL: postgres://trader:test-password@localhost:5432/trader
+      WEINSTEIN_TEST_DATABASE_URL: postgres://trader:test-password@localhost:5432/trader
+      CI: 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -68,6 +70,8 @@ jobs:
           done
           psql -v ON_ERROR_STOP=1 -f sql/migrations/005_mkd_scanner_runs.sql
           node tests/mkd-scan-postgres.mjs
+          psql -v ON_ERROR_STOP=1 -f sql/migrations/006_mkd_paper_cycles.sql
+          node tests/mkd-paper-cycle-postgres.mjs
   docker-paper-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 12

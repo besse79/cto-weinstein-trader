@@ -35,6 +35,33 @@ export async function GET(){
   const signals=instruments.map(i=>({id:Number(i.id),symbol:i.symbol,name:i.name,currency:i.currency,
    last:last.get(Number(i.id))??null,status:'NO_CONFIRMED_SIGNAL'}));
   const equity=cash+positions.reduce((n,h)=>n+(h.last??h.avg)*h.qty,0);
-  return Response.json({mode:'PAPER',initial,cash,equity,positions,signals,orders:orders.slice(-30).reverse()});
+  let mkdPaperCycle=null;
+  const paperTables=(await pool.query(`SELECT to_regclass('mkd_paper_cycle_runs') AS runs,
+    to_regclass('mkd_paper_valuation_runs') AS valuations,
+    to_regclass('mkd_paper_position_marks') AS marks,
+    to_regclass('mkd_paper_trade_events') AS events`)).rows[0];
+  if(paperTables?.runs&&paperTables?.valuations&&paperTables?.marks&&paperTables?.events){
+   const latest=(await pool.query(`SELECT r.business_day::text AS business_day,r.status,r.order_count,
+     r.details,v.cash_eur::float8 AS cash_eur,v.market_value_eur::float8 AS market_value_eur,
+     v.equity_eur::float8 AS equity_eur,v.data_mode,v.quality_status,v.certified,v.providers
+     FROM mkd_paper_cycle_runs r LEFT JOIN mkd_paper_valuation_runs v USING(business_day)
+     ORDER BY r.business_day DESC LIMIT 1`)).rows[0]??null;
+   if(latest){
+    const marks=(await pool.query(`SELECT symbol,quantity::float8 AS quantity,close::float8 AS close,
+      market_value_eur::float8 AS market_value_eur,session_day::text AS session_day,quality_status,
+      provider,revision,published_at,first_available_at,observed_at
+      FROM mkd_paper_position_marks WHERE business_day=$1 ORDER BY symbol`,[latest.business_day])).rows;
+    const events=(await pool.query(`SELECT e.side,i.symbol,e.signal_day::text AS signal_day,
+      e.fill_day::text AS fill_day,e.mic,e.source,e.quality_status,e.data_mode,e.certified,e.provider,
+      e.revision,e.published_at,e.first_available_at,e.observed_at,e.warning,e.created_at
+      FROM mkd_paper_trade_events e JOIN instruments i ON i.id=e.instrument_id
+      ORDER BY e.created_at DESC LIMIT 30`)).rows;
+    mkdPaperCycle={...latest,executionAuthorized:false,brokerCalls:0,marks,events,
+     paperOnly:true,paperEnabled:process.env.WEINSTEIN_MKD_PAPER_ENABLED==='true'&&
+      process.env.WEINSTEIN_PAPER_ONLY_MODE==='true'&&process.env.BROKER_ENABLED!=='true'&&
+      process.env.LIVE_EXECUTION_AUTHORIZED!=='true'};
+   }
+  }
+  return Response.json({mode:'PAPER',initial,cash,equity,positions,signals,orders:orders.slice(-30).reverse(),mkdPaperCycle});
  }catch(e){return Response.json({error:'Database unavailable',detail:String(e)},{status:503})}
 }

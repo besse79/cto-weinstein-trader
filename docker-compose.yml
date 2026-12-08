@@ -30,6 +30,10 @@ services:
       YAHOO_TEST_BASE_URL: ${YAHOO_TEST_BASE_URL:-}
       MKD_READ_ONLY_ENABLED: ${MKD_READ_ONLY_ENABLED:-false}
       MKD_API_URL: ${MKD_API_URL:-}
+      WEINSTEIN_MKD_PAPER_ENABLED: ${WEINSTEIN_MKD_PAPER_ENABLED:-false}
+      WEINSTEIN_PAPER_ONLY_MODE: ${WEINSTEIN_PAPER_ONLY_MODE:-false}
+      BROKER_ENABLED: ${BROKER_ENABLED:-false}
+      LIVE_EXECUTION_AUTHORIZED: ${LIVE_EXECUTION_AUTHORIZED:-false}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
@@ -48,6 +52,11 @@ services:
       DATABASE_URL: postgres://trader:${POSTGRES_PASSWORD}@db:5432/trader
       APP_TOKEN: ${APP_TOKEN:?set APP_TOKEN}
       MKD_READ_ONLY_ENABLED: ${MKD_READ_ONLY_ENABLED:-false}
+      WEINSTEIN_MKD_PAPER_ENABLED: ${WEINSTEIN_MKD_PAPER_ENABLED:-false}
+      WEINSTEIN_PAPER_ONLY_MODE: ${WEINSTEIN_PAPER_ONLY_MODE:-false}
+      BROKER_ENABLED: ${BROKER_ENABLED:-false}
+      LIVE_EXECUTION_AUTHORIZED: ${LIVE_EXECUTION_AUTHORIZED:-false}
+      MKD_API_URL: ${MKD_API_URL:-}
       TZ: Europe/Paris
     depends_on:
       db:

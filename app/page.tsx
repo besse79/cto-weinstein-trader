@@ -4,6 +4,15 @@ import Link from 'next/link';
 type Signal={id:number;symbol:string;name:string;currency:string;status:string;last:{day:string;close:number}|null};
 type Position={id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
 type Order={id:number;symbol:string;side:string;qty:number;price:number;fee:number;created_at:string};
+type MkdPaperCycle={business_day:string;status:string;order_count:number;details:Record<string,unknown>;
+ cash_eur:number|null;market_value_eur:number|null;equity_eur:number|null;data_mode:string|null;
+ quality_status:string|null;certified:boolean|null;providers:string[];executionAuthorized:false;brokerCalls:0;
+ paperOnly:true;paperEnabled:boolean;marks:{symbol:string;quantity:number;close:number;session_day:string;
+  quality_status:string;provider:string|null;revision:number|null;published_at:string|null;
+  first_available_at:string|null;observed_at:string|null}[];
+ events:{side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
+  data_mode:string;certified:boolean;provider:string;revision:number;published_at:string;
+  first_available_at:string;observed_at:string;warning:string|null}[]};
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
 type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
@@ -12,7 +21,7 @@ type PaperCandidate={id:number;symbol:string;name:string;signal:string;signalWee
 type PaperCandidates={mode:string;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string;candidates:PaperCandidate[];limitations:string[]};
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
 type MarketStatus={source:string;dataState:string;latestDay:string|null;scheduler:{active:boolean;state:'ACTIVE'|'ABSENT'};activeJobCount:number;staleRunningRecordCount:number;coverage:{instruments:number;with_history:number;needing_history:number;recent:number;latest_day:string|null};jobs:{job_type:string;business_day:string;status:string;presentedStatus:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string;finished_at:string|null}[];schedule:{timezone:string;eur:string;usd:string}};
-type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];error?:string};
+type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];mkdPaperCycle:MkdPaperCycle|null;error?:string};
 const euro=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 export default function Home(){
  const [tab,setTab]=useState(0),[data,setData]=useState<Dashboard|null>(null),[scans,setScans]=useState<Scan[]>([]),[scanSummary,setScanSummary]=useState<ScanSummary|null>(null),[token,setToken]=useState(''),[message,setMessage]=useState('');
@@ -138,11 +147,20 @@ export default function Home(){
   {data?.error&&<div className="notice" role="alert">PostgreSQL indisponible : {data.error}</div>}
   {scanSummary?.source==='MKD_VERSIONED_READ_ONLY'&&<div className="notice" role="status">
    Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} exclus de PAPER · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
-   Les observations staged sans fournisseur, published_at et révision exposés restent en recherche uniquement. Aucun ordre réel ni ordre PAPER automatique n’est autorisé par cette source.
+   Les observations staged sans fournisseur, published_at, disponibilité, révision, identité courante et calendrier MIC restent bloquées. Aucun ordre réel n’est possible.
    <small>{Object.entries(scanSummary.benchmarks??{}).map(([currency,b])=>`${currency}: ${b.symbol} ${b.qualityStatus}, dernière séance ${b.latest??'absente'} (${b.barCount} barres)`).join(' · ')}</small>
   </div>}
+  {data?.mkdPaperCycle&&<div className="notice" role="status">
+   <strong>Orchestration PAPER MKD · {data.mkdPaperCycle.status}</strong>
+   <p>{data.mkdPaperCycle.business_day} · {data.mkdPaperCycle.order_count} ordre(s) fictif(s) · liquidités {euro(data.mkdPaperCycle.cash_eur)} · valorisation {euro(data.mkdPaperCycle.equity_eur)} · activation explicite {data.mkdPaperCycle.paperEnabled?'oui':'non'} · exécution réelle interdite.</p>
+   {(data.mkdPaperCycle.quality_status==='staged_unverified'||data.mkdPaperCycle.details.dataMode==='MKD_STAGED_PAPER')&&<p><strong>staged_unverified — simulation PAPER uniquement, non certifiée.</strong> Le statut de MarketDataHub n’a pas été modifié.</p>}
+   {!data.mkdPaperCycle.certified&&data.mkdPaperCycle.status==='SUCCESS'&&<p>Résultats simulés avec données non certifiées; ils ne sont pas mélangés à un backtest certifié.</p>}
+   {Array.isArray(data.mkdPaperCycle.details?.reasons)&&<p>Blocages : {(data.mkdPaperCycle.details.reasons as string[]).join(' · ')}</p>}
+   {data.mkdPaperCycle.marks.length>0&&<small>Marquage : {data.mkdPaperCycle.marks.map(x=>`${x.symbol} ${x.quality_status} (${x.session_day}, ${x.provider??'provider absent'}, rev. ${x.revision??'absente'}, publié ${x.published_at??'absent'}, observé ${x.observed_at??'absent'})`).join(' · ')}</small>}
+   {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, fill ${x.fill_day}, ${x.provider} rev. ${x.revision}, observé ${x.observed_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
+  </div>}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
-  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Aucune opération n'est déclenchée automatiquement.</p><div className="table" style={{padding:16,marginBottom:16}}>
+  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Le cycle PAPER automatique reste désactivé tant que les contrôles d’identité, de provenance, de séance et de fraîcheur ne sont pas tous satisfaits; aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
     <p className="muted">{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Scanner raccordé aux endpoints MKD versionnés en lecture seule. La couverture, la qualité et les exclusions apparaissent dans le tableau. La source MKD observée n’autorise pas d’ordre tant que sa provenance reste incomplète.':'Collecte quotidienne et surveillance selon les sources gratuites configurées. Aucun compte de courtage.'}</p>
     {scanSummary?.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
