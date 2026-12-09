@@ -149,6 +149,61 @@ test('staged observations preserve observed time and never infer missing provena
  assert.ok(bar.blockedReasons.includes('PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
 });
 
+test('staged observation preserves provenance that MKD actually exposes without certifying it',async()=>{
+ const result=await fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+  start:'2026-11-13',end:'2026-11-13',asOf,now,
+  fetchImpl:async url=>{
+   const u=new URL(url);
+   if(u.pathname==='/v1/instruments')return ok(instrument);
+   if(u.pathname==='/v1/observations/bars')return ok({instrument_id:id,as_of:asOf,
+    instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',
+     currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
+    point_in_time_verified:false,paper_eligible:false,items:[{
+     ...validBar,revision:7,observed_at:'2026-11-14T20:00:00Z',
+     published_at:'2026-11-14T20:00:00Z',first_available_at:'2026-11-14T20:00:00Z',
+     quality_status:'staged_unverified'}]});
+   throw Error('Unexpected endpoint '+u.pathname);
+  }});
+ const bar=result.bars[0];
+ assert.equal(bar.qualityStatus,'staged_unverified');
+ assert.equal(bar.provider,'yahoo');assert.equal(bar.revision,7);
+ assert.equal(bar.provenanceComplete,true);
+ assert.deepEqual(bar.blockedReasons,[]);
+ assert.equal(bar.paperEligible,false);assert.equal(bar.backtestEligible,false);
+});
+test('observation as_of accepts an exact instant encoded with a UTC offset and microseconds',async()=>{
+ for(const returnedAsOf of ['2026-11-15T14:00:00.000000+00:00','2026-11-15T15:00:00.000000+01:00']){
+  const result=await fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+   start:'2026-11-13',end:'2026-11-13',asOf,now,
+   fetchImpl:async url=>{
+    const u=new URL(url);
+    if(u.pathname==='/v1/instruments')return ok(instrument);
+    if(u.pathname==='/v1/observations/bars')return ok({instrument_id:id,as_of:returnedAsOf,
+     instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',
+      currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
+     point_in_time_verified:false,paper_eligible:false,items:[{
+      ...validBar,observed_at:'2026-11-14T20:00:00Z',quality_status:'staged_unverified'}]});
+    throw Error('Unexpected endpoint '+u.pathname);
+   }});
+  assert.equal(result.bars.length,1);
+  assert.equal(result.bars[0].qualityStatus,'staged_unverified');
+ }
+});
+test('observation as_of rejects a one-microsecond difference and naive timestamp',async()=>{
+ for(const returnedAsOf of ['2026-11-15T14:00:00.000001Z','2026-11-15T14:00:00.000']){
+  await assert.rejects(()=>fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+   start:'2026-11-13',end:'2026-11-13',asOf,now,
+   fetchImpl:async url=>{
+    const u=new URL(url);
+    if(u.pathname==='/v1/instruments')return ok(instrument);
+    if(u.pathname==='/v1/observations/bars')return ok({instrument_id:id,as_of:returnedAsOf,
+     instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',
+      currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
+     point_in_time_verified:false,paper_eligible:false,items:[]});
+    throw Error('Unexpected endpoint '+u.pathname);
+   }}),/MKD observation as_of mismatch/);
+ }
+});
 test('staged observation timestamp cannot be future or on/after its session date',async()=>{
  for(const observed_at of ['2026-11-16T18:00:00Z','2026-11-13T23:59:59Z']){
   await assert.rejects(()=>fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',

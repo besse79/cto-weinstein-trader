@@ -13,6 +13,25 @@ export class MkdInvalidData extends Error {
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
 const CURRENCY=new Set(['EUR','USD']);
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
+function exactUtcNanoseconds(value){
+ if(typeof value!=='string')return null;
+ const match=/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(value);
+ if(!match)return null;
+ const [,wall,fraction='',zone]=match;
+ const wallMs=Date.parse(wall+'Z');
+ if(!Number.isFinite(wallMs)||new Date(wallMs).toISOString().slice(0,19)!==wall)return null;
+ if(zone!=='Z'){
+  const offset=/^[+-](\d{2}):(\d{2})$/.exec(zone);
+  if(!offset||Number(offset[1])>14||Number(offset[2])>59||Number(offset[1])===14&&Number(offset[2])!==0)return null;
+ }
+ const epochMs=Date.parse(wall+zone);
+ if(!Number.isFinite(epochMs))return null;
+ return BigInt(epochMs)*1_000_000n+BigInt(fraction.padEnd(9,'0'));
+}
+function sameUtcInstant(left,right){
+ const a=exactUtcNanoseconds(left),b=exactUtcNanoseconds(right);
+ return a!==null&&b!==null&&a===b;
+}
 const utcTime=v=>{
  const time=Date.parse(v);
  if(typeof v!=='string'||!Number.isFinite(time)||!/(Z|[+-]\d\d:\d\d)$/.test(v))
@@ -219,7 +238,11 @@ export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,sym
   throw new MkdInvalidData('Observation provenance mismatch');
  let instrumentIdentity=null;
  if(expectedIdentity){
-  if(doc.as_of!==asOf)throw new MkdInvalidData('MKD observation as_of mismatch');
+  // MKD returns its PostgreSQL timestamptz as UTC with microseconds, while
+  // the caller commonly sends a millisecond ISO string ending in Z. Compare
+  // exact instants, not textual encodings; naive, malformed and different
+  // instants still fail closed.
+  if(!sameUtcInstant(doc.as_of,asOf))throw new MkdInvalidData('MKD observation as_of mismatch');
   instrumentIdentity=validateInstrumentIdentity(doc.instrument_identity,{instrumentId,symbol,mic,currency,asOf:doc.as_of});
  }
  if(doc.items.length===0){
@@ -246,14 +269,16 @@ export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,sym
   const firstAvailableAt=typeof b.first_available_at==='string'?b.first_available_at:null;
   if(publishedAt!==null&&utcTime(publishedAt)>at||firstAvailableAt!==null&&utcTime(firstAvailableAt)>at)
    throw new MkdInvalidData('MKD observation look-ahead timestamp');
+  const blockedReasons=[
+   ...(provider?[]:['PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS']),
+   ...(publishedAt?[]:['PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']),
+   ...(firstAvailableAt?[]:['FIRST_AVAILABLE_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS'])
+  ];
   return {day,open:prices[0],high:prices[1],low:prices[2],close:prices[3],
    volume:b.volume,currency:b.currency,provider,revision,
    qualityStatus:'staged_unverified',source:'MKD',observedAt,
    firstAvailableAt,publishedAt,provenanceComplete:!!provider&&revision!==null&&!!publishedAt&&!!firstAvailableAt,
-   backtestEligible:false,paperEligible:false,
-  blockedReasons:['PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS',
-   'PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS',
-   'FIRST_AVAILABLE_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']};
+   backtestEligible:false,paperEligible:false,blockedReasons};
  });
  Object.defineProperty(bars,'instrumentIdentity',{value:instrumentIdentity});
  return bars;
