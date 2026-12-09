@@ -105,7 +105,10 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
    ?(bars.length?(paperDataTraceable?null:'PAPER_PROVENANCE_INCOMPLETE'):'NO_QUALIFIED_BARS')
    :dataMode==='paper'?(bars.length?null:'NO_OBSERVATIONS')
    :(bars.length?'PAPER_PROVENANCE_INCOMPLETE':'NO_QUALIFIED_OBSERVATIONS'),
-  blockedReasons:bars.flatMap(x=>x.blockedReasons??[]),warning:observations.warning};
+  blockedReasons:[
+   ...(identityValid&&!identityHistoryValid?['IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY']:[]),
+   ...bars.flatMap(x=>x.blockedReasons??[])
+  ],warning:observations.warning};
 }
 
 /** Full-universe read-only MKD scan. Every local instrument remains visible, including exclusions. */

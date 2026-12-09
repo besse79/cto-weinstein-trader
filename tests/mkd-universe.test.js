@@ -56,6 +56,34 @@ test('full-universe research scan preserves every row and blocks undocumented st
  assert.equal(result.benchmarks.EUR.symbol,'EXSA.DE');assert.equal(result.benchmarks.USD.symbol,'SPY');
 });
 
+test('research API exposes the identity-history blocker while preserving exclusion and execution guards',async()=>{
+ const result=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,start:'2026-12-01',end:'2026-12-04',now,
+  instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:async url=>{
+   const response=await mockFetch(url),u=new URL(url);
+   if(u.pathname!=='/v1/observations/bars')return response;
+   const body=await response.json();
+   return ok({...body,instrument_identity:{...body.instrument_identity,
+    valid_from:'2026-12-03T00:00:00Z'},items:body.items.map((bar,index)=>({...bar,
+     provider:'yahoo',revision:index+1,published_at:'2026-12-06T20:00:00Z',
+     first_available_at:'2026-12-06T20:00:00Z'}))});
+  }});
+ const row=result.results.find(x=>x.symbol==='AC.PA');
+ assert.equal(row.identityValid,true);
+ assert.equal(row.identityHistoryValid,false);
+ assert.equal(row.provenanceComplete,true);
+ assert.equal(row.paperDataTraceable,false);
+ assert.equal(row.exclusionReason,'PAPER_PROVENANCE_INCOMPLETE');
+ assert.ok(row.reasons.includes('PAPER_PROVENANCE_INCOMPLETE'));
+ assert.ok(row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
+ assert.equal(row.paperEligible,false);
+ assert.equal(row.executionAuthorized,false);
+ assert.equal(row.eligible,false);
+ assert.equal(result.executionAuthorized,false);
+ assert.equal(result.paperEligible,false);
+ assert.equal(result.counts.byReason.PAPER_PROVENANCE_INCOMPLETE,1);
+ assert.equal(result.counts.byReason.IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY,1);
+});
+
 test('staged observations stay staged and cannot enter PAPER without actual provenance and MIC calendar',async()=>{
  const result=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,start:'2026-12-01',end:'2026-12-04',now,
   dataMode:'paper',instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:mockFetch});
