@@ -46,8 +46,9 @@ function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEli
    paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null}]
  };
 }
+let client=null,noFillClient=null;
 try{
- const client=await scopedClient();
+ client=await scopedClient();
  await client.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
  await client.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
  const created=await client.query(`INSERT INTO instruments(symbol,name,currency)
@@ -98,19 +99,20 @@ try{
  assert.deepEqual(cashes.map(x=>x.cash),[399.5,tuesday.cash]);
  assert.ok(cashes.every(x=>x.cash>=0&&x.cash<=500));
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
- await client.release();
+ client.release(); client=null;
 
  // Missing the first post-signal open is a no-fill; the historical Monday open
  // cannot be silently applied to a Tuesday cycle.
- const noFillClient=await scopedClient();
+ noFillClient=await scopedClient();
  const noFill=await executeMkdPaperCycle(noFillClient,{businessDay:'2026-11-18',
   scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16'),bar('2026-11-17'),bar('2026-11-18')]}),...flags});
  assert.equal(noFill.status,'SUCCESS');assert.equal(noFill.orderCount,0);
  assert.equal(noFill.cash,tuesday.cash);assert.equal(noFill.positions,0);
  assert.equal(Number((await noFillClient.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
- await noFillClient.release();
+ noFillClient.release(); noFillClient=null;
  console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; staged blocked; idempotent; cash ≤ 500 EUR; missed open not backfilled');
 }finally{
+ client?.release(); noFillClient?.release();
  await pool.end();
  await admin.query(`DROP SCHEMA ${schema} CASCADE`).catch(()=>{});
  await admin.end();

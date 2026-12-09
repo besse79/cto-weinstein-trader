@@ -273,7 +273,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     session_day=EXCLUDED.session_day,quality_status=EXCLUDED.quality_status,provider=EXCLUDED.provider,
     revision=EXCLUDED.revision,published_at=EXCLUDED.published_at,
     first_available_at=EXCLUDED.first_available_at,observed_at=EXCLUDED.observed_at`,
-    [businessDay,mark.instrument.id,symbol,mark.qty,bar.close,mark.value,bar.day,bar.qualityStatus,
+    [businessDay,mark.instrument.id,mark.symbol,mark.qty,bar.close,mark.value,bar.day,bar.qualityStatus,
      provider,revision,publishedAt,availableAt,bar.observedAt]);
   }
   const details={dataMode:scan.dataMode,certified:scan.certified===true,
