@@ -6,6 +6,7 @@ const asOf='2026-12-06T22:00:00Z',now=Date.parse('2026-12-06T23:00:00Z');
 const ids={AAPL:'11111111-1111-4111-8111-111111111111',SPY:'22222222-2222-4222-8222-222222222222',
  'AC.PA':'33333333-3333-4333-8333-333333333333','EXSA.DE':'44444444-4444-4444-8444-444444444444'};
 const currency=s=>s==='AAPL'||s==='SPY'?'USD':'EUR';
+const expectedMic=s=>s==='AAPL'?'XNAS':s==='SPY'?'ARCX':s==='AC.PA'?'XPAR':'XETR';
 const ok=(body,status=200)=>({ok:status>=200&&status<300,status,json:async()=>body});
 function mockFetch(url){
  const u=new URL(url),symbol=u.searchParams.get('symbol'),mic=u.searchParams.get('mic');
@@ -19,7 +20,10 @@ function mockFetch(url){
   const cur=currency(symbol),items=['2026-12-01','2026-12-02','2026-12-03','2026-12-04'].map((date,i)=>({
    date,open:100+i,high:102+i,low:99+i,close:101+i,volume:1000,currency:cur,
    observed_at:'2026-12-06T20:00:00Z',quality_status:'staged_unverified'}));
-  return Promise.resolve(ok({instrument_id:ids[symbol],point_in_time_verified:false,paper_eligible:false,items}));
+  return Promise.resolve(ok({instrument_id:ids[symbol],as_of:asOf,
+   instrument_identity:{instrument_id:ids[symbol],provider:'yahoo',symbol,mic:expectedMic(symbol),
+    currency:cur,valid_from:'2020-01-01T00:00:00Z',valid_to:null},
+   point_in_time_verified:false,paper_eligible:false,items}));
  }
  throw Error('Unexpected '+u.pathname);
 }
@@ -50,4 +54,33 @@ test('full-universe research scan preserves every row and blocks undocumented st
  const unknown=result.results.find(x=>x.symbol==='NO_SUFFIX');
  assert.equal(unknown.exclusionReason,'MIC_MAPPING_UNAVAILABLE');
  assert.equal(result.benchmarks.EUR.symbol,'EXSA.DE');assert.equal(result.benchmarks.USD.symbol,'SPY');
+});
+
+test('staged observations stay staged and cannot enter PAPER without actual provenance and MIC calendar',async()=>{
+ const result=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,start:'2026-12-01',end:'2026-12-04',now,
+  dataMode:'paper',instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:mockFetch});
+ assert.equal(result.mode,'PAPER_CANDIDATES');
+ assert.equal(result.certified,false);
+ assert.equal(result.paperEligible,false);
+ assert.ok(result.paperBlockReasons.includes('BENCHMARK_QUALITY_PROVENANCE_OR_MIC_CALENDAR_INCOMPLETE'));
+ const row=result.results[0];
+ assert.equal(row.qualityStatus,'staged_unverified');
+ assert.equal(row.paperEligible,false);
+ assert.equal(row.executionAuthorized,false);
+ assert.ok(row.reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
+});
+
+test('paper history before the active MKD identity interval is excluded, never projected backward',async()=>{
+ const result=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,start:'2026-12-01',end:'2026-12-04',now,
+  dataMode:'paper',instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:async url=>{
+   const response=await mockFetch(url),u=new URL(url);
+   if(u.pathname!=='/v1/observations/bars')return response;
+   const body=await response.json();
+   return ok({...body,instrument_identity:{...body.instrument_identity,
+    valid_from:'2026-12-03T00:00:00Z'}});
+  }});
+ const row=result.results[0];
+ assert.equal(row.identityHistoryValid,false);
+ assert.equal(row.paperEligible,false);
+ assert.ok(row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
 });

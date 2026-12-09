@@ -28,10 +28,15 @@ test('stale research bars cannot retain an actionable technical signal',async()=
 });
 test('empty observation history reports NO_DATA instead of a technical setup',async()=>{
  const empty=async url=>{
-  const u=new URL(url),symbol=u.searchParams.get('symbol');
+  const u=new URL(url);let symbol=u.searchParams.get('symbol');
+  if(u.pathname==='/v1/observations/bars')symbol=u.searchParams.get('instrument_id')==='22222222-2222-2222-2222-222222222222'?'EXSA.DE':'TEST.PA';
+  const instrumentId=symbol==='EXSA.DE'?'22222222-2222-2222-2222-222222222222':'11111111-1111-1111-1111-111111111111';
   if(u.pathname==='/v1/instruments')return Response.json({symbol,mic:u.searchParams.get('mic'),name:symbol,
-   currency:'EUR',instrument_id:'11111111-1111-1111-1111-111111111111'});
-  if(u.pathname==='/v1/observations/bars')return Response.json({instrument_id:'11111111-1111-1111-1111-111111111111',
+   currency:symbol==='SPY'?'USD':'EUR',instrument_id:instrumentId});
+  if(u.pathname==='/v1/observations/bars')return Response.json({instrument_id:instrumentId,as_of:asOf,
+   instrument_identity:{instrument_id:instrumentId,provider:'yahoo',
+    symbol,mic:symbol==='EXSA.DE'?'XETR':symbol==='SPY'?'ARCX':'XPAR',
+    currency:symbol==='SPY'?'USD':'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
    paper_eligible:false,point_in_time_verified:false,items:[]});
   throw Error('Unexpected endpoint '+u.pathname);
  };

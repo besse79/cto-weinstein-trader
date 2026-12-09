@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkedBaseUrl,fetchMkdBars,fetchMkdObservations,fetchMkdFx,getPreviewBars,validateMkdBars,
+import {checkedBaseUrl,fetchMkdBars,fetchMkdCalendarSessions,fetchMkdObservations,fetchMkdFx,getPreviewBars,validateMkdBars,
   validateMkdFx,MkdInvalidData} from '../src/mkd-readonly.mjs';
 const asOf='2026-11-15T14:00:00Z';
 const now=Date.parse('2026-11-15T17:00:00Z');
@@ -9,7 +9,8 @@ const instrument={instrument_id:id,symbol:'AC.PA',mic:'XPAR',
   name:'Accor',currency:'EUR'};
 const validBar={date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,
   currency:'EUR',provider:'yahoo',revision:1,
-  published_at:'2026-11-13T21:00:00Z',first_available_at:'2026-11-13T21:00:00Z'};
+  published_at:'2026-11-13T21:00:00Z',first_available_at:'2026-11-13T21:00:00Z',
+  observed_at:'2026-11-13T21:00:00Z'};
 const ok=(body,status=200)=>({ok:status>=200&&status<300,status,
   json:async()=>body});
 function mockFetch(url){
@@ -31,6 +32,26 @@ test('strict read-only MKD bars contract and as_of',async()=>{
  assert.equal(result.bars[0].provider,'yahoo');
  assert.equal(result.bars[0].provenanceComplete,true);
  assert.equal(result.latest,'2026-11-13');
+});
+test('MIC calendar is fetched read-only and validates exact sessions, source and pinned version',async()=>{
+ const calendar={mic:'XPAR',calendar:'XPAR',calendar_source:'exchange_calendars',calendar_version:'4.13.4',
+  start:'2026-11-13',end_exclusive:'2026-11-17',items:[
+   {date:'2026-11-13',opens_at:'2026-11-13T08:00:00+00:00',closes_at:'2026-11-13T16:30:00+00:00'},
+   {date:'2026-11-16',opens_at:'2026-11-16T08:00:00+00:00',closes_at:'2026-11-16T16:30:00+00:00'}]};
+ const result=await fetchMkdCalendarSessions({baseUrl:'http://mkd:8000',mic:'XPAR',start:'2026-11-13',
+  endExclusive:'2026-11-17',fetchImpl:async url=>{
+   const u=new URL(url);assert.equal(u.pathname,'/v1/calendars/sessions');
+   assert.equal(u.searchParams.get('mic'),'XPAR');assert.equal(u.searchParams.get('end_exclusive'),'2026-11-17');
+   return ok(calendar);
+  }});
+ assert.deepEqual(result.days,['2026-11-13','2026-11-16']);
+ assert.equal(result.calendarVersion,'4.13.4');
+ await assert.rejects(()=>fetchMkdCalendarSessions({baseUrl:'http://mkd:8000',mic:'XPAR',
+  start:'2026-11-13',endExclusive:'2026-11-17',fetchImpl:async()=>ok({...calendar,calendar_version:'4.13.3'})}),
+  /calendar identity\/version/);
+ await assert.rejects(()=>fetchMkdCalendarSessions({baseUrl:'http://mkd:8000',mic:'XPAR',
+  start:'2026-11-13',endExclusive:'2026-11-17',fetchImpl:async()=>ok({...calendar,items:[...calendar.items,calendar.items[1]]})}),
+  /sessions invalid/);
 });
 test('currency mismatch and Yahoo-type inconsistent candles reject without any fallback',()=>{
  assert.throws(()=>validateMkdBars({items:[{...validBar,currency:'USD'}]},{
@@ -100,7 +121,7 @@ test('reject future as_of and unavailable FX, never infer a default price',async
   now,fetchImpl:async()=>{throw Error('Not called')}}),/Future MKD/);
 });
 
-test('staged observations preserve source/quality/time and never fabricate publish time or revision',async()=>{
+test('staged observations preserve observed time and never infer missing provenance fields',async()=>{
  const observedAt='2026-11-14T20:00:00Z';
  const result=await fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
   start:'2026-11-13',end:'2026-11-13',asOf,now,
@@ -108,6 +129,8 @@ test('staged observations preserve source/quality/time and never fabricate publi
    const u=new URL(url);
    if(u.pathname==='/v1/instruments')return ok(instrument);
    if(u.pathname==='/v1/observations/bars')return ok({instrument_id:id,as_of:asOf,
+    instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',
+     currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
     point_in_time_verified:false,paper_eligible:false,items:[{
      date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,currency:'EUR',
      observed_at:observedAt,quality_status:'staged_unverified'}]});
@@ -119,9 +142,10 @@ test('staged observations preserve source/quality/time and never fabricate publi
  assert.equal(result.paperEligible,false);assert.equal(result.backtestEligible,false);
  assert.equal(bar.qualityStatus,'staged_unverified');assert.equal(bar.observedAt,observedAt);
  assert.equal(bar.provider,null);
- assert.equal(bar.firstAvailableAt,observedAt);assert.equal(bar.publishedAt,null);
+ assert.equal(bar.firstAvailableAt,null);assert.equal(bar.publishedAt,null);
  assert.equal(bar.revision,null);assert.equal(bar.provenanceComplete,false);
  assert.ok(bar.blockedReasons.includes('PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
+ assert.ok(bar.blockedReasons.includes('FIRST_AVAILABLE_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
  assert.ok(bar.blockedReasons.includes('PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS'));
 });
 
@@ -132,11 +156,33 @@ test('staged observation timestamp cannot be future or on/after its session date
    fetchImpl:async url=>{
     const u=new URL(url);
     if(u.pathname==='/v1/instruments')return ok(instrument);
-    return ok({instrument_id:id,point_in_time_verified:false,paper_eligible:false,items:[{
+    return ok({instrument_id:id,as_of:asOf,
+     instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',
+      currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
+     point_in_time_verified:false,paper_eligible:false,items:[{
      date:'2026-11-13',open:43,high:45,low:42,close:44,volume:10000,currency:'EUR',
      observed_at,quality_status:'staged_unverified'}]});
    }}),/Invalid MKD observation/);
  }
+});
+test('staged scan rejects expired or ambiguously mapped MKD identity at its point-in-time as_of',async()=>{
+ await assert.rejects(()=>fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+  start:'2026-11-13',end:'2026-11-13',asOf,now,fetchImpl:async url=>{
+   const u=new URL(url);if(u.pathname==='/v1/instruments')return ok(instrument);
+   return ok({instrument_id:id,as_of:asOf,
+    instrument_identity:{instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',currency:'EUR',
+     valid_from:'2020-01-01T00:00:00Z',valid_to:'2026-11-12T23:59:59Z'},paper_eligible:false,point_in_time_verified:false,items:[]});
+  }}),/identity is invalid at as_of/);
+});
+test('identity validity timestamps are timezone-aware and valid_to is exclusive',async()=>{
+ const base={instrument_id:id,provider:'yahoo',symbol:'AC.PA',mic:'XPAR',currency:'EUR',
+  valid_from:'2020-01-01T00:00:00Z',valid_to:asOf};
+ await assert.rejects(()=>fetchMkdObservations({baseUrl:'http://mkd:8000',symbol:'AC.PA',mic:'XPAR',
+  start:'2026-11-13',end:'2026-11-13',asOf,now,fetchImpl:async url=>{
+   const u=new URL(url);if(u.pathname==='/v1/instruments')return ok(instrument);
+   return ok({instrument_id:id,as_of:asOf,instrument_identity:base,
+    paper_eligible:false,point_in_time_verified:false,items:[]});
+  }}),/identity is invalid at as_of/);
 });
 
 test('out-of-order MKD bars fail closed',()=>{

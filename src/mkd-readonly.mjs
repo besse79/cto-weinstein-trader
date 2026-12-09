@@ -76,15 +76,17 @@ export function validateMkdBars(document,{currency,asOf,start,end,provider}={}){
    throw new MkdInvalidData('MKD invalid OHLC values');
   if(utcTime(b.published_at)>at||utcTime(b.first_available_at)>at)
    throw new MkdInvalidData('MKD look-ahead timestamp');
+  const observedAt=typeof b.observed_at==='string'?b.observed_at:null;
+  if(observedAt!==null&&utcTime(observedAt)>at)throw new MkdInvalidData('MKD look-ahead timestamp');
   if(typeof b.provider!=='string'||!b.provider||provider!==undefined&&b.provider!==provider||
      !Number.isInteger(b.revision)||b.revision<1)
    throw new MkdInvalidData('MKD bar provenance incomplete');
   dates.add(day);
   bars.push({day,open:prices[0],high:prices[1],low:prices[2],
-    close:prices[3],volume:b.volume,provider:b.provider,
+    close:prices[3],volume:b.volume,currency:b.currency,provider:b.provider,
     revision:b.revision,qualityStatus:'valid',source:'MKD',
     publishedAt:b.published_at,firstAvailableAt:b.first_available_at,
-    observedAt:null,provenanceComplete:true});
+    observedAt,provenanceComplete:true});
  }
  return bars;
 }
@@ -100,6 +102,43 @@ export async function fetchMkdInstrument({baseUrl,symbol,mic,asOf,
  return {source:'MKD',instrumentId:inst.instrument_id,symbol,mic,
   name:inst.name,currency:inst.currency,asOf};
 }
+function validateInstrumentIdentity(identity,{instrumentId,symbol,mic,currency,asOf}={}){
+ const cutoff=utcTime(asOf);
+ const validFrom=typeof identity?.valid_from==='string'?utcTime(identity.valid_from):NaN;
+ const validTo=identity?.valid_to===null?null:
+  typeof identity?.valid_to==='string'?utcTime(identity.valid_to):NaN;
+ if(!identity||identity.instrument_id!==instrumentId||identity.symbol!==symbol||identity.mic!==mic||
+  identity.currency!==currency||!CURRENCY.has(identity.currency)||
+  typeof identity.provider!=='string'||!identity.provider.trim()||
+  !Number.isFinite(validFrom)||validFrom>cutoff||
+  validTo!==null&&(!Number.isFinite(validTo)||validTo<=cutoff))
+  throw new MkdInvalidData('MKD instrument identity is invalid at as_of');
+ return {...identity,verifiedAt:asOf};
+}
+export async function fetchMkdCalendarSessions({baseUrl,mic,start,endExclusive,fetchImpl=fetch}){
+ if(!/^[A-Z0-9]{4}$/.test(mic)||!DAY.test(start)||!DAY.test(endExclusive)||endExclusive<=start)
+  throw new MkdInvalidData('Invalid MIC calendar range');
+ const data=await requestJson(baseUrl,'/v1/calendars/sessions',
+  {mic,start,end_exclusive:endExclusive},fetchImpl);
+ if(data.mic!==mic||typeof data.calendar!=='string'||!data.calendar||
+   data.calendar_source!=='exchange_calendars'||data.calendar_version!=='4.13.4'||
+   data.start!==start||data.end_exclusive!==endExclusive||!Array.isArray(data.items))
+  throw new MkdInvalidData('MKD MIC calendar identity/version contract invalid');
+ let prior=null;
+ const sessions=data.items.map(row=>{
+  const day=dateDay(row?.date);
+  if(typeof row.opens_at!=='string'||typeof row.closes_at!=='string'||
+   !/(Z|\+00:00)$/.test(row.opens_at)||!/(Z|\+00:00)$/.test(row.closes_at))
+   throw new MkdInvalidData('MKD MIC calendar timestamps must be UTC');
+  const opensAt=utcTime(row?.opens_at),closesAt=utcTime(row?.closes_at);
+  if(day<start||day>=endExclusive||prior!==null&&day<=prior||closesAt<=opensAt)
+   throw new MkdInvalidData('MKD MIC calendar sessions invalid or out of order');
+  prior=day;
+  return {date:day,opensAt:row.opens_at,closesAt:row.closes_at};
+ });
+ return {source:'MKD_CALENDAR',mic,calendar:data.calendar,calendarSource:data.calendar_source,
+  calendarVersion:data.calendar_version,start,endExclusive,sessions,days:sessions.map(x=>x.date)};
+}
 export async function fetchMkdBars({baseUrl,symbol,mic,start,end,asOf,provider='yahoo',
  fetchImpl=fetch,now=Date.now()}){
  checkAsOf(asOf,now);
@@ -112,9 +151,15 @@ export async function fetchMkdBars({baseUrl,symbol,mic,start,end,asOf,provider='
  },fetchImpl);
  if(doc.instrument_id!==inst.instrumentId)
   throw new MkdInvalidData('MKD bars instrument mismatch');
+ const instrumentIdentity=doc.instrument_identity
+  ?validateInstrumentIdentity(doc.instrument_identity,{instrumentId:inst.instrumentId,symbol,mic,
+   currency:inst.currency,asOf:doc.as_of??asOf}):null;
+ if(instrumentIdentity&&(doc.as_of!==asOf||instrumentIdentity.provider!==provider))
+  throw new MkdInvalidData('MKD certified identity provider or as_of mismatch');
  const bars=validateMkdBars(doc,{currency:inst.currency,asOf,start,end,provider});
- return {...inst,provider,qualityStatus:'valid',bars,
-    latest:bars.at(-1).day,verified:true,paperEligible:true,backtestEligible:true};
+ return {...inst,instrumentIdentity,provider,qualityStatus:'valid',bars,
+    latest:bars.at(-1).day,verified:true,
+    paperEligible:!!instrumentIdentity&&bars.every(x=>typeof x.observedAt==='string'),backtestEligible:true};
 }
 export function validateMkdFx(record,{date,asOf}){
  const at=utcTime(asOf);
@@ -157,22 +202,31 @@ export async function fetchMkdObservations({baseUrl,symbol,mic,start,end,asOf,fe
  checkAsOf(asOf,now);
  if(dateDay(start)>dateDay(end)||end>=asOf.slice(0,10))throw new MkdInvalidData('Invalid observation range');
  const inst=await fetchMkdInstrument({baseUrl,symbol,mic,asOf,fetchImpl,now});
- const bars=await fetchMkdObservationBars({baseUrl,instrumentId:inst.instrumentId,currency:inst.currency,start,end,asOf,fetchImpl,now});
- return {...inst,source:'MKD',provider:null,providerAvailable:false,qualityStatus:'staged_unverified',bars,
+ const bars=await fetchMkdObservationBars({baseUrl,instrumentId:inst.instrumentId,currency:inst.currency,
+  symbol,mic,expectedIdentity:inst,start,end,asOf,fetchImpl,now});
+ return {...inst,instrumentIdentity:bars.instrumentIdentity??null,source:'MKD',provider:null,providerAvailable:false,qualityStatus:'staged_unverified',bars,
   latest:bars.at(-1)?.day??null,verified:false,paperEligible:false,backtestEligible:false,
   warning:'Données non certifiées — simulation uniquement.'};
 }
 
-export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,start,end,asOf,fetchImpl=fetch,now=Date.now()}){
+export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,symbol=null,mic=null,expectedIdentity=null,
+ start,end,asOf,fetchImpl=fetch,now=Date.now()}){
  const at=checkAsOf(asOf,now);
  if(dateDay(start)>dateDay(end)||end>=asOf.slice(0,10))throw new MkdInvalidData('Invalid observation range');
  if(!/^[a-f0-9-]{36}$/i.test(instrumentId)||!CURRENCY.has(currency))throw new MkdInvalidData('Instrument mismatch');
  const doc=await requestJson(baseUrl,'/v1/observations/bars',{instrument_id:instrumentId,start,end,as_of:asOf,limit:1000},fetchImpl);
  if(doc.instrument_id!==instrumentId||doc.paper_eligible!==false||doc.point_in_time_verified!==false||!Array.isArray(doc.items)||doc.items.length>1000)
   throw new MkdInvalidData('Observation provenance mismatch');
- if(doc.items.length===0)return [];
+ let instrumentIdentity=null;
+ if(expectedIdentity){
+  if(doc.as_of!==asOf)throw new MkdInvalidData('MKD observation as_of mismatch');
+  instrumentIdentity=validateInstrumentIdentity(doc.instrument_identity,{instrumentId,symbol,mic,currency,asOf:doc.as_of});
+ }
+ if(doc.items.length===0){
+  const empty=[];Object.defineProperty(empty,'instrumentIdentity',{value:instrumentIdentity});return empty;
+ }
  let previousDay=null;
- return doc.items.map(b=>{
+ const bars=doc.items.map(b=>{
   const day=dateDay(b.date),observedAt=b.observed_at,observedTime=utcTime(observedAt);
   const prices=['open','high','low','close'].map(k=>Number(b[k]));
   if(previousDay!==null&&day<=previousDay||day<start||day>end||day>=asOf.slice(0,10)||
@@ -184,15 +238,23 @@ export async function fetchMkdObservationBars({baseUrl,instrumentId,currency,sta
    prices[2]>Math.min(prices[0],prices[1],prices[3]))
    throw new MkdInvalidData('Invalid MKD observation, provenance, currency or date ordering');
   previousDay=day;
-  // The endpoint exposes only observed_at (the first_available_at value).
-  // Do not synthesize published_at or a revision: clients can display this
-  // research row, but provenance-sensitive PAPER execution stays blocked.
+  // Preserve optional provenance only when the endpoint actually supplies it.
+  // Never infer a provider, publication time, availability time or revision.
+  const provider=typeof b.provider==='string'&&b.provider.trim()?b.provider:null;
+  const revision=Number.isInteger(b.revision)&&b.revision>0?b.revision:null;
+  const publishedAt=typeof b.published_at==='string'?b.published_at:null;
+  const firstAvailableAt=typeof b.first_available_at==='string'?b.first_available_at:null;
+  if(publishedAt!==null&&utcTime(publishedAt)>at||firstAvailableAt!==null&&utcTime(firstAvailableAt)>at)
+   throw new MkdInvalidData('MKD observation look-ahead timestamp');
   return {day,open:prices[0],high:prices[1],low:prices[2],close:prices[3],
-   volume:b.volume,currency:b.currency,provider:null,revision:null,
+   volume:b.volume,currency:b.currency,provider,revision,
    qualityStatus:'staged_unverified',source:'MKD',observedAt,
-   firstAvailableAt:observedAt,publishedAt:null,provenanceComplete:false,
+   firstAvailableAt,publishedAt,provenanceComplete:!!provider&&revision!==null&&!!publishedAt&&!!firstAvailableAt,
    backtestEligible:false,paperEligible:false,
   blockedReasons:['PROVIDER_NOT_EXPOSED_BY_MKD_OBSERVATIONS',
-   'PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']};
+   'PUBLISHED_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS',
+   'FIRST_AVAILABLE_AT_NOT_EXPOSED_BY_MKD_OBSERVATIONS']};
  });
+ Object.defineProperty(bars,'instrumentIdentity',{value:instrumentIdentity});
+ return bars;
 }

@@ -15,7 +15,8 @@ export const PAPER_FEE=0.50;
  * No price extrapolation, fractional share, automatic order, FX inference.
  */
 export function screenPaperCandidates(scanner,dashboard,{
- asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE
+ asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE,
+ useMicCalendar=false,expectedBenchmarkDay=null
 }={}){
  if(!parseDay(asOf)||!Array.isArray(scanner?.results)||
   !Number.isFinite(dashboard?.cash)||dashboard.cash<0||!Number.isFinite(dashboard?.equity)||dashboard.equity<=0||
@@ -39,7 +40,9 @@ export function screenPaperCandidates(scanner,dashboard,{
  const held=new Set(positions.map(p=>p.symbol));
  const remainingSlots=Math.max(0,4-positions.length);
  const available=Math.max(0,dashboard.cash);
- const benchmarkFresh=age(benchmarkDay)>=0&&age(benchmarkDay)<=4;
+ const benchmarkFresh=useMicCalendar===true
+  ?benchmarkDay===expectedBenchmarkDay
+  :age(benchmarkDay)>=0&&age(benchmarkDay)<=4;
  const counts=new Map();
  for(const item of scanner.results){
   if(item?.currency==='EUR'&&typeof item.symbol==='string')
@@ -57,7 +60,8 @@ export function screenPaperCandidates(scanner,dashboard,{
   const signalWeek=parseDay(signalDay)?weeksMonday(signalDay):null;
   if(!benchmarkFresh)reasons.push('BENCHMARK_STALE');
   if(!benchmarkDay||benchmarkDay<requiredPriorClose)reasons.push('PREVIOUS_WEEK_BENCHMARK_INCOMPLETE');
-  if(!last||age(last.day)<0||age(last.day)>4)reasons.push('QUOTE_STALE');
+  if(!last||age(last.day)<0||useMicCalendar===true&&last.day!==x.expectedLatestSession||
+    useMicCalendar!==true&&age(last.day)>4)reasons.push(useMicCalendar===true?'QUOTE_NOT_LAST_MIC_SESSION':'QUOTE_STALE');
   if(!last||last.day<requiredPriorClose)reasons.push('PREVIOUS_WEEK_QUOTE_INCOMPLETE');
   if(x.eligible!==true||x.signal!=='PHASE2_BREAKOUT')reasons.push('NO_CONFIRMED_BREAKOUT');
   if(signalWeek!==previousMonday||signalDay!==requiredPriorClose)reasons.push('SIGNAL_NOT_PREVIOUS_WEEK');

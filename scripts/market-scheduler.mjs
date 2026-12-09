@@ -1,6 +1,9 @@
 import pg from 'pg';
 import {parisClock,selectMarketBatches} from '../src/market-collection-plan.mjs';
 import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan} from '../src/mkd-scan-persistence.mjs';
+import {micCandidates,scanMkdUniverse} from '../src/mkd-universe.mjs';
+import {executeMkdPaperCycle} from '../src/mkd-paper-cycle.mjs';
+import {fetchMkdCalendarSessions} from '../src/mkd-readonly.mjs';
 
 const connectionString=process.env.DATABASE_URL;
 const secret=process.env.APP_TOKEN;
@@ -9,6 +12,9 @@ const maxSymbols=120; // Free-source daily traffic bound. Larger universes rotat
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 if(!connectionString||!secret)throw Error('Scheduler needs internal database and APP_TOKEN');
 const mkdReadOnly=process.env.MKD_READ_ONLY_ENABLED==='true';
+const mkdPaperEnabled=process.env.WEINSTEIN_MKD_PAPER_ENABLED==='true';
+const paperOnlyMode=process.env.WEINSTEIN_PAPER_ONLY_MODE==='true';
+const brokerEnabled=process.env.BROKER_ENABLED==='true'||process.env.LIVE_EXECUTION_AUTHORIZED==='true';
 
 const pool=new pg.Pool({connectionString,max:2,connectionTimeoutMillis:8000});
 const minuteTime=(clock,at)=>clock.minute>=Number(at.slice(0,2))*60+Number(at.slice(3,5));
@@ -123,6 +129,37 @@ async function executeMkdScan(clock){
    throw Error('MKD_SCAN_RESULT_COUNT_INVALID');
   const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount});
   process.stdout.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' '+result.status+' ('+result.rows+'/'+result.expected+')\n');
+  if(mkdPaperEnabled){
+   if(!mkdReadOnly)throw Error('MKD_PAPER_REQUIRES_MKD_READ_ONLY_MODE');
+   if(!paperOnlyMode||brokerEnabled)throw Error('MKD_PAPER_REQUIRES_EXPLICIT_PAPER_ONLY_AND_NO_BROKER');
+   const universe=await request('/api/universe');
+   const instruments=Array.isArray(universe?.batches)?universe.batches.flatMap(x=>x.instruments):[];
+   if(!instruments.length)throw Error('MKD_PAPER_UNIVERSE_EMPTY');
+   const now=new Date(),asOf=now.toISOString();
+   // The MKD observed-bars route intentionally excludes the current UTC date.
+   // Scan only through the last fully completed date; never weaken the API gate.
+   const end=new Date(Date.parse(asOf.slice(0,10)+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+   const start=new Date(now.getTime()-600*86400000).toISOString().slice(0,10);
+   const mics=[...new Set(['XETR','ARCX',...instruments.flatMap(x=>micCandidates(x.symbol,x.currency))])];
+   const endExclusive=new Date(Date.parse(end+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+   const expectedSessionsByMic=Object.fromEntries(await Promise.all(mics.map(async mic=>{
+    try{
+     const calendar=await fetchMkdCalendarSessions({baseUrl:process.env.MKD_API_URL,mic,start,endExclusive});
+     return [mic,calendar.days];
+    }catch(error){
+     process.stderr.write(fmt()+' MKD_PAPER_SESSION_CALENDAR_BLOCK '+mic+' '+safeError(error)+'\n');
+     return [mic,null];
+    }
+   })));
+   const paperScan=await scanMkdUniverse({instruments,baseUrl:process.env.MKD_API_URL,
+    asOf,start,end,now:now.getTime(),dataMode:'paper',includeBars:true,concurrency:8,
+    expectedSessionsByMic});
+   const paperResult=await executeMkdPaperCycle(client,{businessDay:clock.day,scan:paperScan,
+    enabled:mkdPaperEnabled,paperOnly:paperOnlyMode,brokerEnabled,expectedCount:instruments.length});
+   process.stdout.write(fmt()+' MKD_PAPER_CYCLE '+clock.day+' '+paperResult.status+
+    ' orders='+paperResult.orderCount+' positions='+String(paperResult.positions??0)+
+    ' brokerCalls='+paperResult.brokerCalls+'\n');
+  }
  }catch(error){
   const why=safeError(error);
   await recordMkdScanFailure(client,{businessDay:clock.day,error:why}).catch(persistError=>
