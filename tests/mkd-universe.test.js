@@ -30,6 +30,7 @@ function mockFetch(url){
 
 test('venue hints are validated against exact MKD identity; unsupported EUR venue is excluded',()=>{
  assert.deepEqual(micCandidates('AC.PA','EUR'),['XPAR']);
+ assert.deepEqual(micCandidates('ALPHA.AT','EUR'),['XATH']);
  assert.deepEqual(micCandidates('AAPL','USD'),['XNAS','XNYS','ARCX','BATS']);
  assert.deepEqual(micCandidates('NO_SUFFIX','EUR'),[]);
 });
