@@ -6,7 +6,8 @@ import {assessWatch} from './weinstein-watch.mjs';
 const SUFFIX_MIC={
  '.L':'XLON','.DE':'XETR','.PA':'XPAR','.SW':'XSWX','.ST':'XSTO',
  '.MI':'XMIL','.AS':'XAMS','.MC':'XMAD','.CO':'XCSE','.OL':'XOSL',
- '.HE':'XHEL','.WA':'XWAR','.BR':'XBRU','.VI':'XWBO','.IR':'XDUB','.LS':'XLIS'
+ '.HE':'XHEL','.WA':'XWAR','.BR':'XBRU','.VI':'XWBO','.IR':'XDUB','.LS':'XLIS',
+ '.AT':'XATH'
 };
 const US_MICS=['XNAS','XNYS','ARCX','BATS'];
 const BENCHMARKS={EUR:{symbol:'EXSA.DE',mic:'XETR'},USD:{symbol:'SPY',mic:'ARCX'}};
