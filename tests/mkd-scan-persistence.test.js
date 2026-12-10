@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
+import {hasMkdScanFreshnessEvidence,isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
 
 const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAuthorized:false,
  paperEligible:false,results:[{symbol:'SPY',currency:'USD',source:'MKD',qualityStatus:'staged_unverified',
  reasons:['PAPER_PROVENANCE_INCOMPLETE'],providerAvailable:false,eligible:false,paperEligible:false,
  executionAuthorized:false}]};
+const sessionValidation={checkedInstruments:1,sessionByMic:{XNAS:'2026-12-09'}};
 
 test('daily MKD scan waits until after the scheduled EOD cycle on Paris weekdays',()=>{
  assert.equal(isMkdScanWindow({weekday:'Mon',minute:899}),false);
@@ -51,11 +52,22 @@ test('scan persistence retains provenance and blockers while forcing research-on
 test('daily retry is idempotent and bounded to three attempts with an hourly cooldown',()=>{
  const now=Date.parse('2026-12-08T08:00:00Z');
  assert.equal(shouldRetryMkdScan(null,{now}),true);
- assert.equal(shouldRetryMkdScan({status:'SUCCESS',attempt_count:1,started_at:'2026-12-08T06:00:00Z'},{now}),false);
+ assert.equal(shouldRetryMkdScan({status:'SUCCESS',attempt_count:1,started_at:'2026-12-08T06:00:00Z',details:{sessionValidation}},{now}),false);
+ assert.equal(shouldRetryMkdScan({status:'SUCCESS',attempt_count:1,started_at:'2026-12-08T06:00:00Z',details:{}},{now}),true,
+  'a success from before the MIC-session freshness gate must be refreshed');
  assert.equal(shouldRetryMkdScan({status:'FAILED',attempt_count:1,started_at:'2026-12-08T07:30:00Z'},{now}),false);
  assert.equal(shouldRetryMkdScan({status:'FAILED',attempt_count:1,started_at:'2026-12-08T06:30:00Z'},{now}),true);
  assert.equal(shouldRetryMkdScan({status:'FAILED',attempt_count:3,started_at:'2026-12-08T06:00:00Z'},{now}),false);
  assert.equal(shouldRetryMkdScan({status:'FAILED',attempt_count:1,started_at:'invalid'},{now}),false);
+});
+
+test('only complete per-MIC session validation qualifies a prior success as idempotently complete',()=>{
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation}),true);
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{}}}),false);
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{XETR:'not-a-day'}}}),false);
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{XETR:'2026-02-30'}}}),false);
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:0,sessionByMic:{XETR:'2026-12-09'}}}),false);
+ assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{XETR:'2026-12-09',XNAS:'2026-12-09'}}}),false);
 });
 
 test('invalid source, mode, currency and duplicate symbols fail closed',()=>{

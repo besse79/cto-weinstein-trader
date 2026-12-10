@@ -121,7 +121,7 @@ async function executeMkdScan(clock){
  try{
   leased=await acquireMkdScanLease(client);
   if(!leased)return;
-  const existing=await client.query(`SELECT status,attempt_count,started_at FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
+  const existing=await client.query(`SELECT status,attempt_count,started_at,details FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
   const prior=existing.rows[0];
   if(!shouldRetryMkdScan(prior))return;
   const scan=await request('/api/scanner'); // GET only; never calls sync, paper-entry or order routes.
