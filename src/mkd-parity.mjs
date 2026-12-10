@@ -33,7 +33,9 @@ export function compareMarketSeries(local,mkd,{
      !Number.isSafeInteger(b.volume)||
      Math.abs(Number(a.volume)-Number(b.volume))>volumeTolerance)
    issues.push({day,type:'VOLUME_MISMATCH',w:a.volume,mkd:b.volume});
-  if(a.currency&&b.currency&&a.currency!==b.currency)
+  if((a.currency!==undefined&&!['EUR','USD'].includes(a.currency))||
+     (b.currency!==undefined&&!['EUR','USD'].includes(b.currency))||
+     (a.currency&&b.currency&&a.currency!==b.currency))
    issues.push({day,type:'CURRENCY_MISMATCH',w:a.currency,mkd:b.currency});
   verified++;
  }
