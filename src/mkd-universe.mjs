@@ -84,13 +84,17 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
  const bars=observations.bars;
  const identityValid=!!observations.instrumentIdentity;
  const identityHistoryValid=identityCoversObservedHistory(observations.instrumentIdentity,bars);
- const paperDataTraceable=identityValid&&identityHistoryValid&&bars.length>0&&bars.every(x=>x.source==='MKD'&&
+ const barProvenanceComplete=bars.length>0&&bars.every(x=>x.source==='MKD'&&
   ['valid','staged_unverified'].includes(x.qualityStatus)&&
   typeof x.provider==='string'&&!!x.provider&&Number.isInteger(x.revision)&&x.revision>0&&
   typeof x.publishedAt==='string'&&Number.isFinite(Date.parse(x.publishedAt))&&
   typeof x.firstAvailableAt==='string'&&Number.isFinite(Date.parse(x.firstAvailableAt))&&
   typeof x.observedAt==='string'&&Number.isFinite(Date.parse(x.observedAt))&&
   x.currency===instrument.currency&&(x.qualityStatus==='valid'||x.paperEligible===false));
+ const paperDataTraceable=identityValid&&identityHistoryValid&&barProvenanceComplete;
+ const traceBlock=!identityValid?'MKD_INSTRUMENT_IDENTITY_UNAVAILABLE':
+  !identityHistoryValid?'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY':
+  !barProvenanceComplete?'PAPER_PROVENANCE_INCOMPLETE':null;
  return {instrument,identity:observations.instrumentIdentity??resolved.identity,source:'MKD',provider:observations.provider,
   qualityStatus:observations.qualityStatus,bars,coverage:{barCount:bars.length,
    firstDay:bars[0]?.day??null,lastDay:bars.at(-1)?.day??null},
@@ -102,9 +106,9 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
   paperDataTraceable,
   paperEligible:false,executionAuthorized:false,eligible:false,
   exclusionReason:dataMode==='certified'
-   ?(bars.length?(paperDataTraceable?null:'PAPER_PROVENANCE_INCOMPLETE'):'NO_QUALIFIED_BARS')
+   ?(bars.length?traceBlock:'NO_QUALIFIED_BARS')
    :dataMode==='paper'?(bars.length?null:'NO_OBSERVATIONS')
-   :(bars.length?'PAPER_PROVENANCE_INCOMPLETE':'NO_QUALIFIED_OBSERVATIONS'),
+   :(bars.length?traceBlock:'NO_QUALIFIED_OBSERVATIONS'),
   blockedReasons:[
    ...(identityValid&&!identityHistoryValid?['IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY']:[]),
    ...bars.flatMap(x=>x.blockedReasons??[])
@@ -180,7 +184,7 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
      last:bars.at(-1)?{day:bars.at(-1).day,close:bars.at(-1).close}:null,
      ...scan,...explanation,...watch,
      signal:blocked??explanation.signal,stage:blocked?'DATA_UNAVAILABLE':explanation.stage,
-     reasons:blocked?[blocked,...new Set([...(asset.blockedReasons??[]),...(asset.errors??[])])]:explanation.reasons,
+     reasons:blocked?[...new Set([blocked,...(asset.blockedReasons??[]),...(asset.errors??[])])]:explanation.reasons,
      eligible:['certified','paper'].includes(dataMode)&&signalEligible,
      paperEligible:['certified','paper'].includes(dataMode)&&signalEligible&&
       (dataMode==='certified'?asset.dataQualified===true&&paperTrace:paperTrace),

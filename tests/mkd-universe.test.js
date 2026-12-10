@@ -72,15 +72,15 @@ test('research API exposes the identity-history blocker while preserving exclusi
  assert.equal(row.identityHistoryValid,false);
  assert.equal(row.provenanceComplete,true);
  assert.equal(row.paperDataTraceable,false);
- assert.equal(row.exclusionReason,'PAPER_PROVENANCE_INCOMPLETE');
- assert.ok(row.reasons.includes('PAPER_PROVENANCE_INCOMPLETE'));
+ assert.equal(row.exclusionReason,'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY');
+ assert.ok(!row.reasons.includes('PAPER_PROVENANCE_INCOMPLETE'));
  assert.ok(row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
  assert.equal(row.paperEligible,false);
  assert.equal(row.executionAuthorized,false);
  assert.equal(row.eligible,false);
  assert.equal(result.executionAuthorized,false);
  assert.equal(result.paperEligible,false);
- assert.equal(result.counts.byReason.PAPER_PROVENANCE_INCOMPLETE,1);
+ assert.equal(result.counts.byReason.PAPER_PROVENANCE_INCOMPLETE,undefined);
  assert.equal(result.counts.byReason.IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY,1);
 });
 
