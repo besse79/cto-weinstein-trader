@@ -30,9 +30,24 @@ export function validateMkdScanFreshness(scan,calendars){
  return {checkedInstruments:checked.length,sessionByMic:byMarket};
 }
 
+/** A successful record created before per-MIC session validation is not a
+ * complete daily scan for the current scheduler contract. */
+export function hasMkdScanFreshnessEvidence(value){
+ const evidence=value?.sessionValidation??value?.details?.sessionValidation;
+ const sessions=evidence?.sessionByMic;
+ if(!Number.isInteger(evidence?.checkedInstruments)||evidence.checkedInstruments<1||
+    !sessions||typeof sessions!=='object'||Array.isArray(sessions))return false;
+ const entries=Object.entries(sessions);
+ const validDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
+  Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day;
+ return entries.length>0&&entries.length<=evidence.checkedInstruments&&entries.every(([mic,day])=>
+  /^[A-Z0-9]{4}$/.test(mic)&&validDay(day));
+}
+
 export function shouldRetryMkdScan(run,{now=Date.now(),maxAttempts=3,cooldownMs=60*60*1000}={}){
  if(!run)return true;
- if(run.status==='SUCCESS'||Number(run.attempt_count)>=maxAttempts)return false;
+ if(run.status==='SUCCESS')return !hasMkdScanFreshnessEvidence(run);
+ if(Number(run.attempt_count)>=maxAttempts)return false;
  const startedAt=Date.parse(run.started_at);
  return Number.isFinite(startedAt)&&now-startedAt>=cooldownMs;
 }
@@ -81,8 +96,9 @@ export async function persistMkdScan(client,{businessDay,scan,expectedCount,sess
  try{
   const lock=await client.query('SELECT pg_try_advisory_xact_lock($1) AS ok',[ADVISORY_SCAN_LOCK]);
   if(!lock.rows[0]?.ok){await client.query('ROLLBACK');return {status:'SKIPPED_LOCKED',rows:0};}
-  const previous=await client.query('SELECT id,status FROM mkd_scanner_runs WHERE business_day=$1 FOR UPDATE',[businessDay]);
-  if(previous.rows[0]?.status==='SUCCESS'){
+  const previous=await client.query('SELECT id,status,details FROM mkd_scanner_runs WHERE business_day=$1 FOR UPDATE',[businessDay]);
+  if(previous.rows[0]?.status==='SUCCESS'&&
+     (hasMkdScanFreshnessEvidence(previous.rows[0].details)||!hasMkdScanFreshnessEvidence({sessionValidation}))) {
    await client.query('ROLLBACK');return {status:'SKIPPED_ALREADY_COMPLETE',rows:0};
   }
   let runId;
@@ -128,9 +144,18 @@ export async function recordMkdScanFailure(client,{businessDay,error}){
  try{
   const lock=await client.query('SELECT pg_try_advisory_xact_lock($1) AS ok',[ADVISORY_SCAN_LOCK]);
   if(!lock.rows[0]?.ok){await client.query('ROLLBACK');return {status:'SKIPPED_LOCKED'};}
-  const previous=await client.query('SELECT status FROM mkd_scanner_runs WHERE business_day=$1 FOR UPDATE',[businessDay]);
-  if(previous.rows[0]?.status==='SUCCESS'){
+  const previous=await client.query('SELECT status,details FROM mkd_scanner_runs WHERE business_day=$1 FOR UPDATE',[businessDay]);
+  if(previous.rows[0]?.status==='SUCCESS'&&hasMkdScanFreshnessEvidence(previous.rows[0].details)){
    await client.query('ROLLBACK');return {status:'SKIPPED_ALREADY_COMPLETE'};
+  }
+  if(previous.rows[0]?.status==='SUCCESS'){
+   // Preserve the old result rows for diagnosis, but stop presenting an
+   // unvalidated legacy success as the result of the current daily contract.
+   await client.query(`UPDATE mkd_scanner_runs SET status='FAILED',started_at=now(),finished_at=now(),
+    attempt_count=attempt_count+1,error=$2,
+    details=jsonb_set(details,'{refreshFailure}',to_jsonb($2::text),true) WHERE business_day=$1`,
+    [businessDay,String(error).slice(0,1000)]);
+   await client.query('COMMIT');return {status:'FAILED_REFRESH',legacyResultsPreserved:true};
   }
   if(previous.rows[0]){
    await client.query('DELETE FROM mkd_scanner_results WHERE run_id=(SELECT id FROM mkd_scanner_runs WHERE business_day=$1)',[businessDay]);
