@@ -5,6 +5,7 @@ import {acquireMkdScanLease,persistMkdScan,recordMkdScanFailure,releaseMkdScanLe
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:4});
 const day='2099-12-31';
 const retryDay='2099-12-30';
+const sessionValidation={checkedInstruments:1,sessionByMic:{XNAS:'2099-12-30'}};
 const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAuthorized:false,paperEligible:false,
  counts:{total:2,eligible:0},results:[
   {symbol:'SPY',currency:'USD',source:'MKD',qualityStatus:'staged_unverified',
@@ -24,7 +25,7 @@ try{
  const client=await pool.connect();
  try{
   const before=await client.query('SELECT count(*)::int AS n FROM mkd_scanner_results');
-  const firstRun=await persistMkdScan(client,{businessDay:day,scan,expectedCount:2});
+  const firstRun=await persistMkdScan(client,{businessDay:day,scan,expectedCount:2,sessionValidation});
   assert.equal(firstRun.status,'SUCCESS');assert.equal(firstRun.rows,2);
   const afterFirst=await client.query('SELECT count(*)::int AS n FROM mkd_scanner_results');
   assert.equal(afterFirst.rows[0].n-before.rows[0].n,2);
@@ -36,6 +37,8 @@ try{
     count(*) FILTER(WHERE exclusion_reason IN ('PAPER_PROVENANCE_INCOMPLETE','MIC_MAPPING_UNAVAILABLE'))::int AS blocked
     FROM mkd_scanner_results WHERE run_id=$1`,[firstRun.runId]);
   assert.equal(flags.rows[0].safe,true);assert.equal(flags.rows[0].blocked,2);
+  const details=await client.query('SELECT details->\'sessionValidation\' AS value FROM mkd_scanner_runs WHERE id=$1',[firstRun.runId]);
+  assert.deepEqual(details.rows[0].value,sessionValidation,'calendar freshness evidence is stored with the daily scan');
   const failure=await recordMkdScanFailure(client,{businessDay:retryDay,error:'MKD_HTTP_503'});
   assert.equal(failure.status,'FAILED');
   const recovered=await persistMkdScan(client,{businessDay:retryDay,scan,expectedCount:2});

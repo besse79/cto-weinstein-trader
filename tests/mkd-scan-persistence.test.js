@@ -1,18 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan} from '../src/mkd-scan-persistence.mjs';
+import {isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
 
 const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAuthorized:false,
  paperEligible:false,results:[{symbol:'SPY',currency:'USD',source:'MKD',qualityStatus:'staged_unverified',
  reasons:['PAPER_PROVENANCE_INCOMPLETE'],providerAvailable:false,eligible:false,paperEligible:false,
  executionAuthorized:false}]};
 
-test('daily MKD scan runs only on weekdays from 06:00 Paris local time',()=>{
- assert.equal(isMkdScanWindow({weekday:'Mon',minute:359}),false);
- assert.equal(isMkdScanWindow({weekday:'Mon',minute:360}),true);
+test('daily MKD scan waits until after the scheduled EOD cycle on Paris weekdays',()=>{
+ assert.equal(isMkdScanWindow({weekday:'Mon',minute:899}),false);
+ assert.equal(isMkdScanWindow({weekday:'Mon',minute:900}),true);
  assert.equal(isMkdScanWindow({weekday:'Fri',minute:1300}),true);
  assert.equal(isMkdScanWindow({weekday:'Sat',minute:500}),false);
  assert.equal(isMkdScanWindow({weekday:'Sun',minute:500}),false);
+});
+
+test('scan freshness is checked per MIC against its last calendar session',()=>{
+ const input={results:[
+  {identityValid:true,mic:'XETR',last:{day:'2026-12-09'}},
+  {identityValid:true,mic:'XNAS',last:{day:'2026-12-09'}},
+  {identityValid:false,mic:null,last:null}
+ ]};
+ assert.deepEqual(validateMkdScanFreshness(input,{
+  XETR:['2026-12-08','2026-12-09'],XNAS:['2026-12-08','2026-12-09']
+ }),{checkedInstruments:2,sessionByMic:{XETR:'2026-12-09',XNAS:'2026-12-09'}});
+});
+
+test('prior-session MKD snapshots cannot be persisted as a current daily scan',()=>{
+ const input={results:[{identityValid:true,mic:'XETR',last:{day:'2026-12-08'}}]};
+ assert.throws(()=>validateMkdScanFreshness(input,{XETR:['2026-12-08','2026-12-09']}),
+  /MKD_SCAN_SESSION_STALE:XETR:2026-12-08:2026-12-09/);
+});
+
+test('mapped instruments fail closed when their MIC calendar is missing',()=>{
+ const input={results:[{identityValid:true,mic:'XETR',last:{day:'2026-12-09'}}]};
+ assert.throws(()=>validateMkdScanFreshness(input,{}),/MKD_SCAN_CALENDAR_UNAVAILABLE:XETR/);
 });
 
 test('scan persistence retains provenance and blockers while forcing research-only flags',()=>{
