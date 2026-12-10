@@ -1,6 +1,6 @@
 import pg from 'pg';
 import {parisClock,selectMarketBatches} from '../src/market-collection-plan.mjs';
-import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan} from '../src/mkd-scan-persistence.mjs';
+import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
 import {micCandidates,scanMkdUniverse} from '../src/mkd-universe.mjs';
 import {executeMkdPaperCycle} from '../src/mkd-paper-cycle.mjs';
 import {fetchMkdCalendarSessions} from '../src/mkd-readonly.mjs';
@@ -19,6 +19,7 @@ const brokerEnabled=process.env.BROKER_ENABLED==='true'||process.env.LIVE_EXECUT
 const pool=new pg.Pool({connectionString,max:2,connectionTimeoutMillis:8000});
 const minuteTime=(clock,at)=>clock.minute>=Number(at.slice(0,2))*60+Number(at.slice(3,5));
 const dayOfWeek=clock=>!['Sat','Sun'].includes(clock.weekday);
+const offsetDay=(day,offset)=>new Date(Date.parse(day+'T00:00:00Z')+offset*86400000).toISOString().slice(0,10);
 const fmt=()=>new Date().toISOString();
 const safeError=e=>String(e instanceof Error?e.message:e).replace(/apikey=[^&\s]+/gi,'apikey=[REDACTED]').slice(0,600);
 const request=async(path,options={})=>{
@@ -127,7 +128,15 @@ async function executeMkdScan(clock){
   const expectedCount=Number(scan?.counts?.total);
   if(!Number.isInteger(expectedCount)||expectedCount<1||!Array.isArray(scan.results))
    throw Error('MKD_SCAN_RESULT_COUNT_INVALID');
-  const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount});
+  const mics=[...new Set(scan.results.filter(row=>row?.identityValid===true&&row.mic&&row.last?.day)
+   .map(row=>row.mic))].sort();
+  const start=offsetDay(clock.day,-14),endExclusive=clock.day;
+  const calendars=Object.fromEntries(await Promise.all(mics.map(async mic=>{
+   const calendar=await fetchMkdCalendarSessions({baseUrl:process.env.MKD_API_URL,mic,start,endExclusive});
+   return [mic,calendar.days];
+  })));
+  const sessionValidation=validateMkdScanFreshness(scan,calendars);
+  const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount,sessionValidation});
   process.stdout.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' '+result.status+' ('+result.rows+'/'+result.expected+')\n');
   if(mkdPaperEnabled){
    if(!mkdReadOnly)throw Error('MKD_PAPER_REQUIRES_MKD_READ_ONLY_MODE');
@@ -187,7 +196,7 @@ async function tick(){
  finally{running=false}
 }
 await waitForService();
-process.stdout.write(mkdReadOnly?fmt()+' MKD read-only scanner ready; weekdays from 06:00 Europe/Paris; PAPER and market collection disabled\n':fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
+process.stdout.write(mkdReadOnly?fmt()+' MKD read-only scanner ready; weekdays from 15:00 Europe/Paris after the daily MKD EOD cycle; PAPER and market collection disabled\n':fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
 if(process.argv.includes('--once')&&mkdReadOnly){await executeMkdScan(parisClock());await pool.end();process.exit(0)}
 await tick();
 if(process.argv.includes('--once')){

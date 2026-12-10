@@ -2,7 +2,32 @@ const ADVISORY_SCAN_LOCK=147013;
 const ADVISORY_SCAN_LEASE=147014;
 
 export function isMkdScanWindow(clock){
- return !!clock&&clock.weekday!=='Sat'&&clock.weekday!=='Sun'&&clock.minute>=360;
+ // MKD's daily EOD cycle starts at 14:00 Europe/Paris and can take over
+ // forty minutes. Scanning at 06:00 freezes yesterday's previous snapshot.
+ return !!clock&&clock.weekday!=='Sat'&&clock.weekday!=='Sun'&&clock.minute>=900;
+}
+
+/** Fail closed when any mapped instrument is behind its latest exchange session. */
+export function validateMkdScanFreshness(scan,calendars){
+ if(!scan||!Array.isArray(scan.results)||!calendars||typeof calendars!=='object')
+  throw new Error('MKD_SCAN_CALENDAR_INPUT_INVALID');
+ const checked=[];
+ for(const row of scan.results){
+  if(row?.identityValid!==true||typeof row.mic!=='string'||!row.last?.day)continue;
+  const calendar=calendars[row.mic];
+  if(!Array.isArray(calendar)||!calendar.length)
+   throw new Error(`MKD_SCAN_CALENDAR_UNAVAILABLE:${row.mic}`);
+  const expected=calendar.at(-1);
+  if(typeof expected!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(expected))
+   throw new Error(`MKD_SCAN_CALENDAR_INVALID:${row.mic}`);
+  if(row.last.day!==expected)
+   throw new Error(`MKD_SCAN_SESSION_STALE:${row.mic}:${row.last.day}:${expected}`);
+  checked.push({mic:row.mic,session:expected});
+ }
+ if(!checked.length)throw new Error('MKD_SCAN_NO_MAPPED_SESSION_DATA');
+ const byMarket={};
+ for(const item of checked)byMarket[item.mic]=item.session;
+ return {checkedInstruments:checked.length,sessionByMic:byMarket};
 }
 
 export function shouldRetryMkdScan(run,{now=Date.now(),maxAttempts=3,cooldownMs=60*60*1000}={}){
@@ -48,7 +73,7 @@ export function normalizeMkdScan(scan){
 }
 
 /** Persist one daily scan atomically. Repeated identical runs cannot duplicate result rows. */
-export async function persistMkdScan(client,{businessDay,scan,expectedCount}){
+export async function persistMkdScan(client,{businessDay,scan,expectedCount,sessionValidation=null}){
  const rows=normalizeMkdScan(scan);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(businessDay)||!Number.isInteger(expectedCount)||expectedCount<1)
   throw new Error('MKD_SCAN_SCHEDULE_INPUT_INVALID');
@@ -89,7 +114,7 @@ export async function persistMkdScan(client,{businessDay,scan,expectedCount}){
   const reasonCounts={};for(const row of rows)for(const reason of row.reasons)reasonCounts[reason]=(reasonCounts[reason]??0)+1;
   await client.query(`UPDATE mkd_scanner_runs SET finished_at=now(),status=$2,scanned_count=$3,
    eligible_count=0,details=$4::jsonb WHERE id=$1`,
-   [runId,status,rows.length,JSON.stringify({resultCount:rows.length,reasonCounts,source:scan.source,mode:scan.mode})]);
+   [runId,status,rows.length,JSON.stringify({resultCount:rows.length,reasonCounts,source:scan.source,mode:scan.mode,sessionValidation})]);
   await client.query('COMMIT');
   return {status,rows:rows.length,expected:expectedCount,runId};
  }catch(error){
