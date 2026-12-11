@@ -1,3 +1,4 @@
+import {weeklyOpen} from '../src/weekly-open.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
@@ -142,6 +143,60 @@ try{
  assert.equal(persistedReport.rows[0].candidates[0].executionStatus,'BUY_EXECUTED');
  stagedClient.release();stagedClient=null;
 
+ // Isolated fixture only. Two separate business days, no backdated ledger order.
+ const pendSchema=schema+'_pending';
+ await admin.query(`CREATE SCHEMA ${pendSchema}`);
+ const pend=await scopedClient(pendSchema);
+ const originalClock=Date.now;
+ try{
+  await pend.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
+  await pend.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+  await pend.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
+  const sessions=['2026-11-13','2026-11-16','2026-11-17'].map(date=>({date,opensAt:date+'T08:00:00Z'}));
+  const firstOpenByMic={XPAR:weeklyOpen(sessions,'2026-11-16')};
+  assert.deepEqual(firstOpenByMic.XPAR,weeklyOpen(sessions,'2026-11-17'));
+  assert.equal(weeklyOpen(sessions.slice(1),'2026-11-17'),null);
+  const options={dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true};
+  Date.now=()=>Date.parse('2026-11-16T07:15:00Z');
+  const pending=await executeMkdPaperCycle(pend,{businessDay:'2026-11-16',firstOpenByMic,
+    scan:scan({...options,asOf:'2026-11-16T07:00:00Z',bars:stagedHistory().slice(0,-1)}),...flags});
+  assert.equal(pending.orderCount,0);
+  assert.equal(pending.noFillReasons[0]?.reason,'PENDING_VERIFIED_NEXT_OPEN');
+  // Model the database clock of the frozen fixture without changing any persisted date.
+  const simulatedDb={query:async(sql,params)=>{
+    const res=await pend.query(sql,params);
+    if(sql.includes("details->'pending'")&&res.rows[0])res.rows[0].finished_at=new Date('2026-11-16T07:15:00Z');
+    return res;
+  }};
+  Date.now=()=>Date.parse('2026-11-17T15:15:00Z');
+  const opts={businessDay:'2026-11-17',firstOpenByMic,
+    scan:scan({...options,asOf:'2026-11-17T15:00:00Z',bars:stagedHistory()}),...flags};
+  const fill=await executeMkdPaperCycle(simulatedDb,opts);
+  assert.equal(fill.orderCount,1);
+  assert.equal(fill.buys[0].fillDay,'2026-11-16');
+  assert.equal(fill.businessDay,'2026-11-17');
+  assert.equal((await executeMkdPaperCycle(simulatedDb,opts)).status,'SKIPPED_ALREADY_COMPLETE');
+  const history=stagedHistory();
+  for(const [d,open,high,low,close] of [['17',105,120,104,119],['18',115,116,109,110]]){
+    const day='2026-11-'+d,businessDay='2026-11-'+(Number(d)+1);
+    history.push({...history.at(-1),day,open,high,low,close,publishedAt:day+'T20:00:00Z',
+     firstAvailableAt:day+'T20:01:00Z',observedAt:businessDay+'T12:00:00Z'});
+    const asOf=businessDay+'T15:00:00Z';
+    Date.now=()=>Date.parse(asOf);
+    const marked=await executeMkdPaperCycle(pend,{businessDay,
+     scan:scan({...options,bars:history,asOf}),...flags});
+    if(d==='17')assert.equal(marked.positions,1);
+    else {
+     assert.equal(marked.positions,0);
+     assert.equal(marked.exits.length,1);
+     assert.ok(marked.cash>500);
+     console.log('PASS profitable stop reconciled against orders',marked.cash);
+    }
+  }
+  console.log('PASS isolated pre-open commitment, next publication, one fill, no replay');
+ }finally{
+  Date.now=originalClock;pend.release();await admin.query(`DROP SCHEMA ${pendSchema} CASCADE`);
+ }
  // Missing the first post-signal open is a no-fill; the historical Monday open
  // cannot be silently applied to a Tuesday cycle.
  noFillClient=await scopedClient();
