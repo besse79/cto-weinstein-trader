@@ -99,7 +99,84 @@ test('staged observations stay staged and cannot enter PAPER without actual prov
  assert.ok(row.reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
 });
 
-test('paper history before the active MKD identity interval is excluded, never projected backward',async()=>{
+test('staged PAPER uses an exact active current identity without projecting it into historical validity',async()=>{
+ const start='2025-04-20',end='2026-12-04';
+ const asOfPaper='2026-12-06T22:00:00Z',nowPaper=Date.parse('2026-12-06T23:00:00Z');
+ const dayList=[];
+ for(let d=new Date(start+'T12:00:00Z');d.toISOString().slice(0,10)<=end;d.setUTCDate(d.getUTCDate()+1))
+  if(d.getUTCDay()!==0&&d.getUTCDay()!==6)dayList.push(d.toISOString().slice(0,10));
+ const cutoff=new Date(Date.parse(asOfPaper.slice(0,10)+'T00:00:00Z')-300*86400000).toISOString().slice(0,10);
+ const activeDays=dayList.filter(day=>day>=cutoff);
+ const identities={'AC.PA':ids['AC.PA'],'EXSA.DE':ids['EXSA.DE']};
+ const fixtureFetch=async url=>{
+  const u=new URL(url),symbol=u.searchParams.get('symbol'),mic=u.searchParams.get('mic');
+  if(u.pathname==='/v1/instruments'){
+   if(!identities[symbol]||mic!==(symbol==='AC.PA'?'XPAR':'XETR'))return ok({},404);
+   return ok({symbol,mic,name:symbol,currency:'EUR',instrument_id:identities[symbol]});
+  }
+  if(u.pathname==='/v1/observations/bars'){
+   const actual=Object.keys(identities).find(key=>identities[key]===u.searchParams.get('instrument_id'));
+   const missing=fixtureFetch.missingDay;
+   const items=dayList.filter(day=>day!==missing).map((date,index)=>({date,
+    open:100+index/100,high:102+index/100,low:99+index/100,close:101+index/100,
+    volume:100000,currency:'EUR',observed_at:'2026-12-06T20:00:00Z',
+    published_at:'2026-12-06T20:00:00Z',first_available_at:'2026-12-06T20:00:00Z',
+    provider:'yahoo',revision:index+1,quality_status:'staged_unverified'}));
+   return ok({instrument_id:identities[actual],as_of:asOfPaper,paper_eligible:false,
+    point_in_time_verified:false,instrument_identity:{instrument_id:identities[actual],provider:'yahoo',
+     symbol:actual,mic:actual==='AC.PA'?'XPAR':'XETR',currency:'EUR',
+     valid_from:'2026-11-27T22:39:03Z',valid_to:null},items});
+  }
+  throw Error('Unexpected '+u.pathname);
+ };
+ const expectedSessionsByMic={XPAR:dayList,XETR:dayList};
+ const scan=()=>scanMkdUniverse({baseUrl:'https://mkd.example',asOf:asOfPaper,start,end,now:nowPaper,
+  dataMode:'paper',expectedSessionsByMic,instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:fixtureFetch});
+
+ const complete=await scan(),row=complete.results[0];
+ assert.equal(row.identityValid,true);assert.equal(row.identityHistoryValid,false);
+ assert.equal(row.paperIdentityValid,true);assert.equal(row.paperDataTraceable,true);
+ assert.equal(row.qualityStatus,'staged_unverified');assert.equal(row.dataQualified,false);
+ assert.equal(complete.certified,false);assert.equal(complete.paperEligible,true);
+ assert.equal(row.paperEligible,false); // real fixture has no confirmed entry signal
+ assert.notEqual(row.exclusionReason,'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY');
+ assert.equal(row.sessionCoverageComplete,true);
+
+ // The one known Xetra gap from 2025 is outside the 300-day strategy window.
+ fixtureFetch.missingDay='2025-10-24';
+ const oldGap=await scan();
+ assert.equal(oldGap.results[0].sessionCoverageComplete,true);
+ fixtureFetch.missingDay=null;
+
+ fixtureFetch.missingDay=activeDays[Math.floor(activeDays.length/2)];
+ const missing=await scan();
+ assert.equal(missing.results[0].sessionCoverageComplete,false);
+ assert.equal(missing.results[0].exclusionReason,'SESSION_COVERAGE_MISMATCH');
+ fixtureFetch.missingDay=null;
+
+ // A genuine identity expiry and missing provenance remain hard blockers.
+ const expiredFetch=async url=>{
+  const response=await fixtureFetch(url),u=new URL(url);
+  if(u.pathname!=='/v1/observations/bars')return response;
+  const body=await response.json();
+  return ok({...body,instrument_identity:{...body.instrument_identity,valid_to:'2026-12-05T00:00:00Z'}});
+ };
+ const expired=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf:asOfPaper,start,end,now:nowPaper,
+  dataMode:'paper',expectedSessionsByMic,instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:expiredFetch});
+ assert.equal(expired.results[0].exclusionReason,'MKD_OBSERVATIONS_UNAVAILABLE');
+ const unprovenFetch=async url=>{
+  const response=await fixtureFetch(url),u=new URL(url);
+  if(u.pathname!=='/v1/observations/bars')return response;
+  const body=await response.json();
+  return ok({...body,items:body.items.map(({provider,...item})=>item)});
+ };
+ const unproven=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf:asOfPaper,start,end,now:nowPaper,
+  dataMode:'paper',expectedSessionsByMic,instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:unprovenFetch});
+ assert.equal(unproven.results[0].paperDataTraceable,false);
+ assert.equal(unproven.results[0].exclusionReason,'PAPER_PROVENANCE_UNTRACEABLE');
+});
+
+test('paper history before first-seen identity remains staged and is blocked when provenance is incomplete',async()=>{
  const result=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,start:'2026-12-01',end:'2026-12-04',now,
   dataMode:'paper',instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:async url=>{
    const response=await mockFetch(url),u=new URL(url);
@@ -111,5 +188,7 @@ test('paper history before the active MKD identity interval is excluded, never p
  const row=result.results[0];
  assert.equal(row.identityHistoryValid,false);
  assert.equal(row.paperEligible,false);
- assert.ok(row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
+ assert.equal(row.paperIdentityValid,true);
+ assert.ok(row.reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
+ assert.ok(!row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
 });
