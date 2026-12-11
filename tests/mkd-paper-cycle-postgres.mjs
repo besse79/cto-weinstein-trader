@@ -134,10 +134,11 @@ try{
  // cannot be silently applied to a Tuesday cycle.
  noFillClient=await scopedClient();
  const noFill=await executeMkdPaperCycle(noFillClient,{businessDay:'2026-11-18',
-  scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16'),bar('2026-11-17'),bar('2026-11-18')],
-   resultOverrides:{dataFresh:false}}),...flags});
+  scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16',{open:80,high:81,low:79,close:80}),
+   bar('2026-11-17',{open:80,high:81,low:79,close:80}),bar('2026-11-18',{open:80,high:81,low:79,close:80})],
+   resultOverrides:{dataFresh:false,supportCandidate:77}}),...flags});
  assert.equal(noFill.status,'SUCCESS');assert.equal(noFill.orderCount,0);
- assert.deepEqual(noFill.noFillReasons,[{symbol:'FIX.PA',reason:'CANDIDATE_DATA_OR_LOCAL_IDENTITY_BLOCKED',
+  assert.deepEqual(noFill.noFillReasons,[{symbol:'FIX.PA',reason:'CANDIDATE_DATA_OR_LOCAL_IDENTITY_BLOCKED',
   reasons:['DATA_NOT_FRESH']}]);
  assert.equal(noFill.cash,tuesday.cash);assert.equal(noFill.positions,0);
  assert.equal(Number((await noFillClient.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
@@ -147,7 +148,7 @@ try{
  assert.deepEqual(diagnosticReport.rows[0].reasons[0].reasons,['DATA_NOT_FRESH']);
  assert.match(diagnosticReport.rows[0].candidate_reason,/DATA_NOT_FRESH/);
  noFillClient.release(); noFillClient=null;
- console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; incomplete staged data blocked, complete staged provenance PAPER-only; idempotent; cash ≤ 500 EUR; missed open not backfilled');
+ console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; blocked data gate subreason persisted; staged provenance PAPER-only; idempotent; cash ≤ 500 EUR');
 }finally{
  client?.release(); noFillClient?.release();
  stagedClient?.release();
