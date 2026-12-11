@@ -17,8 +17,8 @@ type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:s
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
 type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
 type PortfolioBacktest={initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
-type PaperCandidate={id:number;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[]};
-type PaperCandidates={mode:string;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string;candidates:PaperCandidate[];limitations:string[]};
+type PaperCandidate={id:number|string;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[];executionStatus?:string;executionReason?:string|null};
+type PaperCandidates={mode:string;source?:string;automatic?:boolean;status?:string;businessDay?:string|null;dataMode?:string|null;certified?:boolean;warning?:string|null;paperEnabled?:boolean;executionAuthorized?:false;reportComplete?:boolean;reportBlockReason?:string|null;screened?:number;orderCount?:number;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string|null;candidates:PaperCandidate[];limitations:string[];blockReasons?:string[];noFillReasons?:{symbol?:string;reason:string}[]};
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
 type MarketStatus={source:string;dataState:string;latestDay:string|null;scheduler:{active:boolean;state:'ACTIVE'|'ABSENT'};activeJobCount:number;staleRunningRecordCount:number;coverage:{instruments:number;with_history:number;needing_history:number;recent:number;latest_day:string|null};jobs:{job_type:string;business_day:string;status:string;presentedStatus:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string;finished_at:string|null}[];schedule:{timezone:string;eur:string;usd:string}};
 type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];mkdPaperCycle:MkdPaperCycle|null;error?:string};
@@ -51,6 +51,7 @@ export default function Home(){
   finally{setPaperBusy(false)}
  }
  async function buyPaper(x:PaperCandidate){
+  if(paperCandidates?.source==='MKD_PAPER')return;
   if(!x.eligible||!x.orderAllowed||x.quantity<1||paperOrderBusy)return;
   if(!confirm('Confirmer un achat FICTIF de '+x.quantity+' × '+x.symbol+
    ' au dernier cours enregistré du '+x.quoteDay+' ('+euro(x.quotePrice)+
@@ -146,8 +147,8 @@ export default function Home(){
   {message&&<div className="notice" role="status">{message}</div>}
   {data?.error&&<div className="notice" role="alert">PostgreSQL indisponible : {data.error}</div>}
   {scanSummary?.source==='MKD_VERSIONED_READ_ONLY'&&<div className="notice" role="status">
-   Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} exclus de PAPER · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
-   Les observations staged sans fournisseur, published_at, disponibilité, révision, identité courante et calendrier MIC restent bloquées. Aucun ordre réel n’est possible.
+   Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} non qualifiés par le scanner de recherche · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
+   Cette vue de recherche garde ses contrôles d’historique; l’éligibilité PAPER staged est évaluée séparément par le cycle automatique et reste explicitement non certifiée. Aucun ordre réel n’est possible.
    <small>{Object.entries(scanSummary.benchmarks??{}).map(([currency,b])=>`${currency}: ${b.symbol} ${b.qualityStatus}, dernière séance ${b.latest??'absente'} (${b.barCount} barres)`).join(' · ')}</small>
   </div>}
   {data?.mkdPaperCycle&&<div className="notice" role="status">
@@ -160,7 +161,7 @@ export default function Home(){
    {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, fill ${x.fill_day}, ${x.provider} rev. ${x.revision}, observé ${x.observed_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
   </div>}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
-  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Le cycle PAPER automatique reste désactivé tant que les contrôles d’identité, de provenance, de séance et de fraîcheur ne sont pas tous satisfaits; aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
+  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection Weinstein des entrées confirmées en phase 2 et suivi des bases de fin de phase 1; une base n’est pas un signal d’achat. Les ordres PAPER sont produits uniquement par le cycle automatique après validation des contrôles d’identité, provenance, séance, fraîcheur et risque. Aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
     <p className="muted">{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Scanner raccordé aux endpoints MKD versionnés en lecture seule. La couverture, la qualité et les exclusions apparaissent dans le tableau. La source MKD observée n’autorise pas d’ordre tant que sa provenance reste incomplète.':'Collecte quotidienne et surveillance selon les sources gratuites configurées. Aucun compte de courtage.'}</p>
     {scanSummary?.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
@@ -209,10 +210,18 @@ export default function Home(){
     <div className="chart-toolbar">
      <div><h3>Propositions d'achats fictifs — sélection quotidienne</h3>
       <small>Uniquement cassures de phase 2 confirmées pendant la dernière semaine terminée. Cours affichés = dernière clôture enregistrée, pas un prix en direct.</small></div>
-     <button disabled={paperBusy||paperOrderBusy} onClick={()=>void loadPaperCandidates()}>{paperBusy?'Analyse en cours…':'Recalculer les candidats'}</button>
+     <button disabled={paperBusy||paperOrderBusy} onClick={()=>void loadPaperCandidates()}>{paperBusy?'Lecture en cours…':paperCandidates?.source==='MKD_PAPER'?'Actualiser le rapport PAPER':'Recalculer les candidats'}</button>
     </div>
     {paperError&&<div className="notice" role="alert">{paperError}</div>}
     {paperCandidates&&<>
+     {paperCandidates.source==='MKD_PAPER'&&<div className="notice" role="status">
+      <strong>Rapport du cycle automatique MKD · {paperCandidates.status} · {paperCandidates.businessDay??'aucun cycle'}</strong>
+      <p>{paperCandidates.screened??0} instruments examinés · {paperCandidates.eligibleCount} candidats PAPER · {paperCandidates.orderCount??0} ordre(s) fictif(s) · données {paperCandidates.dataMode??'indisponibles'} · données certifiées: {paperCandidates.certified?'oui':'non'}.</p>
+      {paperCandidates.warning&&<p><strong>{paperCandidates.warning}</strong></p>}
+      {!paperCandidates.paperEnabled&&<p>Le cycle automatique est désactivé par sa configuration de sécurité.</p>}
+      {!paperCandidates.reportComplete&&<p>Détails des candidats absents de ce cycle historique; le prochain cycle les enregistrera avec leurs motifs et décisions.</p>}
+      {paperCandidates.blockReasons?.length? <p>Blocages du cycle: {paperCandidates.blockReasons.join(' · ')}</p>:null}
+     </div>}
      <p className="muted">Signal recherché : semaine du {paperCandidates.signalWeekExpected} · Benchmark : {paperCandidates.benchmarkDay??'absent'} · Liquidités PAPER : {euro(paperCandidates.cash)} · Positions : {paperCandidates.positionsOpen}/4</p>
      <p><strong>{paperCandidates.eligibleCount===0?'Aucun signal d’achat confirmé':paperCandidates.eligibleCount+' configuration(s) confirmée(s)'}</strong></p>
      <div className="table"><table><thead><tr><th>Action</th><th>Signal</th><th>Dernière clôture</th><th>Stop théorique</th><th>Quantité</th><th>Risque estimé</th><th>Décision</th></tr></thead><tbody>
@@ -220,7 +229,7 @@ export default function Home(){
        <td><Link href={'/instrument/'+encodeURIComponent(x.symbol)}>{x.name} ({x.symbol})</Link></td>
        <td>{x.signalWeek}</td><td>{x.quoteDay} · {euro(x.quotePrice)}</td><td>{euro(x.stop)}</td>
        <td>{x.quantity}</td><td>{euro(x.maxPlannedLoss)}</td>
-       <td>{x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
+       <td>{paperCandidates.source==='MKD_PAPER'?<span>{x.executionStatus??'Évalué par le prochain cycle'}</span>:x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
       </tr>)}
       {paperCandidates.weekendResearchOnly&&<tr><td colSpan={7}>Revue du samedi/dimanche : aucun achat PAPER avant la prochaine séance.</td></tr>}
       {paperCandidates.eligibleCount===0&&<tr><td colSpan={7}>Aucun achat : attendre une cassure confirmée ou corriger les données absentes.</td></tr>}
@@ -228,12 +237,12 @@ export default function Home(){
      <details style={{marginTop:14}}><summary>Pourquoi certaines valeurs sont écartées ?</summary>
       <div className="table"><table><thead><tr><th>Valeur</th><th>Motifs de refus</th></tr></thead><tbody>
        {paperCandidates.candidates.filter(x=>!x.eligible).map(x=><tr key={x.symbol}>
-        <td>{x.symbol}</td><td>{x.reasons.join(' · ')||'—'}</td>
+       <td>{x.symbol}</td><td>{x.executionReason??(x.reasons.join(' · ')||'—')}</td>
        </tr>)}
       </tbody></table></div>
      </details>
     </>}
-    <p className="muted">Une confirmation est obligatoire. Le prix fictif est basé sur une clôture connue et peut différer du prix d'ouverture suivant. Aucun courtier connecté ; le risque réel pourrait dépasser le stop en cas de gap.</p>
+    <p className="muted">{paperCandidates?.source==='MKD_PAPER'?'Cette page présente le résultat du cycle automatique en lecture seule; aucune action manuelle ne peut créer un ordre.':'Les achats fictifs manuels exigent une confirmation et utilisent le dernier cours enregistré. Aucun courtier n’est connecté.'} Les gaps peuvent entraîner une perte supérieure au stop théorique.</p>
    </div>
    <div className="cards">
     <article><small>Entrées phase 2 confirmées</small><h2>{scans.filter(s=>s.signal==='PHASE2_BREAKOUT'&&s.eligible).length}</h2></article>

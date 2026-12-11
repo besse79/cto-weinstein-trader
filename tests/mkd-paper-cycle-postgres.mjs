@@ -124,6 +124,10 @@ try{
  const stagedEvents=await stagedClient.query(`SELECT quality_status,data_mode,certified,provider,revision FROM mkd_paper_trade_events`);
  assert.deepEqual(stagedEvents.rows,[{quality_status:'staged_unverified',data_mode:'MKD_STAGED_PAPER',
   certified:false,provider:'yahoo',revision:1}]);
+ const persistedReport=await stagedClient.query(`SELECT details->'paperCandidates' AS candidates
+  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-16'`);
+ assert.equal(persistedReport.rows[0].candidates[0].symbol,'FIX.PA');
+ assert.equal(persistedReport.rows[0].candidates[0].executionStatus,'BUY_EXECUTED');
  stagedClient.release();stagedClient=null;
 
  // Missing the first post-signal open is a no-fill; the historical Monday open

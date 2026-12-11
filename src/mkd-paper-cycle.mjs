@@ -279,6 +279,17 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
   const details={dataMode:scan.dataMode,certified:scan.certified===true,
    warning:scan.paperWarning??null,screened:screened.candidates.length,
    eligible:screened.eligibleCount,buys,exits,holds,
+   signalWeekExpected:screened.signalWeekExpected,benchmarkDay:screened.benchmarkDay,
+   benchmarkFresh:screened.benchmarkFresh,cash:ledger.cash,equity:finalEquity,
+   positionsOpen:ledger.positions.size,orderWindowOpen:screened.orderWindowOpen,
+   weekendResearchOnly:screened.weekendResearchOnly,
+   paperCandidates:screened.candidates.map(candidate=>{
+    const buy=buys.find(x=>x.symbol===candidate.symbol);
+    const noFill=noFillReasons.find(x=>x.symbol===candidate.symbol);
+    return {...candidate,executionStatus:buy?'BUY_EXECUTED':noFill?'NOT_EXECUTED':
+      candidate.eligible?'NO_ORDER':'BLOCKED',
+     executionReason:(noFill?.reason??(candidate.reasons??[]).join(','))||null};
+   }),
    noFillReasons,
    blocked:screened.candidates.filter(x=>!x.eligible).map(x=>({symbol:x.symbol,reasons:x.reasons})),
    executionAuthorized:false,brokerCalls:0};
