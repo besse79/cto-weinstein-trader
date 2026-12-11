@@ -14,35 +14,74 @@ const stagedTraceOk=bar=>bar?.source==='MKD'&&bar.qualityStatus==='staged_unveri
  typeof bar.provider==='string'&&bar.provider.length>0&&Number.isInteger(bar.revision)&&bar.revision>0&&
  validTimestamp(bar.publishedAt)&&validTimestamp(bar.firstAvailableAt)&&
  validTimestamp(bar.observedAt)&&bar.paperEligible===false;
-function rowDataReady(row,mode,cutoff){
- if(!row||row.currency!=='EUR'||row.source!=='MKD'||!Array.isArray(row.bars)||!row.bars.length||
-  row.sessionCoverageComplete!==true||row.dataFresh!==true||row.identityValid!==true||
-  row.paperDataTraceable!==true)return false;
+export function explainMkdPaperRowDataGate(row,mode,cutoff){
+ const reasons=[];
+ if(!row)return ['MKD_PAPER_ROW_MISSING'];
+ if(row.currency!=='EUR')reasons.push('CURRENCY_NOT_EUR');
+ if(row.source!=='MKD')reasons.push('SOURCE_NOT_MKD');
+ if(!Array.isArray(row.bars)||!row.bars.length)reasons.push('MKD_BARS_MISSING');
+ if(row.sessionCoverageComplete!==true)reasons.push('SESSION_COVERAGE_INCOMPLETE');
+ if(row.dataFresh!==true)reasons.push('DATA_NOT_FRESH');
+ if(row.identityValid!==true)reasons.push('MKD_IDENTITY_NOT_VALID');
+ if(row.paperDataTraceable!==true)reasons.push('PAPER_PROVENANCE_INCOMPLETE');
  const cut=Date.parse(cutoff);
- if(!Number.isFinite(cut)||!validDay(String(cutoff).slice(0,10)))return false;
+ if(!Number.isFinite(cut)||!validDay(String(cutoff).slice(0,10)))return [...new Set([...reasons,'INVALID_PAPER_CUTOFF'])];
  const identity=row.instrumentIdentity;
  const validFrom=typeof identity?.valid_from==='string'&&validTimestamp(identity.valid_from)
   ?Date.parse(identity.valid_from):NaN;
  const validTo=identity?.valid_to===null?null:
   typeof identity?.valid_to==='string'&&validTimestamp(identity.valid_to)
    ?Date.parse(identity.valid_to):NaN;
- if(!identity||identity.instrument_id!==row.instrumentId||identity.symbol!==row.symbol||
-  identity.mic!==row.mic||identity.currency!=='EUR'||typeof identity.provider!=='string'||!identity.provider||
-  !Number.isFinite(validFrom)||validFrom>cut||
-  identity.valid_to!==null&&(!Number.isFinite(validTo)||validTo<=cut))return false;
+ if(!identity)reasons.push('MKD_INSTRUMENT_IDENTITY_MISSING');
+ else {
+  if(identity.instrument_id!==row.instrumentId)reasons.push('MKD_INSTRUMENT_ID_MISMATCH');
+  if(identity.symbol!==row.symbol)reasons.push('MKD_SYMBOL_MISMATCH');
+  if(identity.mic!==row.mic)reasons.push('MKD_MIC_MISMATCH');
+  if(identity.currency!=='EUR')reasons.push('MKD_IDENTITY_CURRENCY_MISMATCH');
+  if(typeof identity.provider!=='string'||!identity.provider)reasons.push('MKD_IDENTITY_PROVIDER_MISSING');
+  if(!Number.isFinite(validFrom))reasons.push('MKD_IDENTITY_VALID_FROM_INVALID');
+  else if(validFrom>cut)reasons.push('MKD_IDENTITY_NOT_YET_VALID');
+  if(identity.valid_to!==null){
+   if(!Number.isFinite(validTo))reasons.push('MKD_IDENTITY_VALID_TO_INVALID');
+   else if(validTo<=cut)reasons.push('MKD_IDENTITY_EXPIRED');
+  }
+ }
+ if(!Array.isArray(row.bars)||!row.bars.length)return [...new Set(reasons)];
  const dates=new Set();let previous=null;
  for(const bar of row.bars){
-  if(!validDay(bar.day)||bar.day>String(cutoff).slice(0,10)||dates.has(bar.day)||
-   previous!==null&&bar.day<=previous)return false;
+  if(!validDay(bar.day)){reasons.push('BAR_SESSION_DAY_INVALID');continue;}
+  if(bar.day>String(cutoff).slice(0,10))reasons.push('BAR_AFTER_PAPER_CUTOFF');
+  if(dates.has(bar.day))reasons.push('DUPLICATE_BAR_SESSION_DAY');
+  if(previous!==null&&bar.day<=previous)reasons.push('BAR_SESSIONS_NOT_CHRONOLOGICAL');
   dates.add(bar.day);previous=bar.day;
   const times=[bar.observedAt,bar.publishedAt,bar.firstAvailableAt].filter(x=>x!=null).map(Date.parse);
-  if(times.some(x=>!Number.isFinite(x)||x>cut))return false;
+  if(times.some(x=>!Number.isFinite(x)))reasons.push('BAR_TIMESTAMP_INVALID');
+  if(times.some(x=>Number.isFinite(x)&&x>cut))reasons.push('BAR_TIMESTAMP_AFTER_PAPER_CUTOFF');
  }
- if(mode==='MKD_CERTIFIED')return row.qualityStatus==='valid'&&
-  row.bars.every(bar=>bar.qualityStatus==='valid'&&provenanceOk(bar));
- return mode==='MKD_STAGED_PAPER'&&row.qualityStatus==='staged_unverified'&&
-  row.paperDataTraceable===true&&row.bars.every(stagedTraceOk);
+ if(mode==='MKD_CERTIFIED'){
+  if(row.qualityStatus!=='valid')reasons.push('ROW_QUALITY_NOT_VALID');
+  row.bars.forEach((bar,index)=>{
+   if(bar.qualityStatus!=='valid')reasons.push(`BAR_${index}_QUALITY_NOT_VALID`);
+   if(!provenanceOk(bar))reasons.push(`BAR_${index}_CERTIFIED_PROVENANCE_INCOMPLETE`);
+  });
+ }else if(mode==='MKD_STAGED_PAPER'){
+  if(row.qualityStatus!=='staged_unverified')reasons.push('ROW_QUALITY_NOT_STAGED_UNVERIFIED');
+  row.bars.forEach((bar,index)=>{
+   if(!stagedTraceOk(bar)){
+    if(bar?.source!=='MKD')reasons.push(`BAR_${index}_SOURCE_NOT_MKD`);
+    if(bar?.qualityStatus!=='staged_unverified')reasons.push(`BAR_${index}_QUALITY_NOT_STAGED_UNVERIFIED`);
+    if(typeof bar?.provider!=='string'||!bar.provider)reasons.push(`BAR_${index}_PROVIDER_MISSING`);
+    if(!Number.isInteger(bar?.revision)||bar.revision<1)reasons.push(`BAR_${index}_REVISION_INVALID`);
+    if(!validTimestamp(bar?.publishedAt))reasons.push(`BAR_${index}_PUBLISHED_AT_INVALID`);
+    if(!validTimestamp(bar?.firstAvailableAt))reasons.push(`BAR_${index}_FIRST_AVAILABLE_AT_INVALID`);
+    if(!validTimestamp(bar?.observedAt))reasons.push(`BAR_${index}_OBSERVED_AT_INVALID`);
+    if(bar?.paperEligible!==false)reasons.push(`BAR_${index}_PAPER_FLAG_INVALID`);
+   }
+  });
+ }else reasons.push('PAPER_DATA_MODE_UNSUPPORTED');
+ return [...new Set(reasons)];
 }
+const rowDataReady=(row,mode,cutoff)=>explainMkdPaperRowDataGate(row,mode,cutoff).length===0;
 function computeLedger(rows,initial){
  let cash=initial;const positions=new Map();
  for(const o of rows){
@@ -201,7 +240,12 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     if(candidate.currency!=='EUR'){noFillReasons.push({symbol:candidate.symbol,reason:'CURRENCY_NOT_SUPPORTED'});continue;}
     const row=rowsBySymbol.get(candidate.symbol),instrument=instrumentBySymbol.get(candidate.symbol);
     if(!instrument||instrument.currency!=='EUR'||!rowDataReady(row,scan.dataMode,scan.asOf)){
-     noFillReasons.push({symbol:candidate.symbol,reason:'CANDIDATE_DATA_OR_LOCAL_IDENTITY_BLOCKED'});continue;
+     const reasons=[];
+     if(!instrument)reasons.push('LOCAL_INSTRUMENT_NOT_FOUND');
+     else if(instrument.currency!=='EUR')reasons.push('LOCAL_CURRENCY_NOT_EUR');
+     reasons.push(...explainMkdPaperRowDataGate(row,scan.dataMode,scan.asOf));
+     noFillReasons.push({symbol:candidate.symbol,reason:'CANDIDATE_DATA_OR_LOCAL_IDENTITY_BLOCKED',
+      reasons:[...new Set(reasons)]});continue;
     }
     const signalDay=candidate.signalDay;
     const firstAfter=[...row.bars].filter(b=>b.day>signalDay).sort((a,b)=>a.day.localeCompare(b.day))[0];
@@ -288,7 +332,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     const noFill=noFillReasons.find(x=>x.symbol===candidate.symbol);
     return {...candidate,executionStatus:buy?'BUY_EXECUTED':noFill?'NOT_EXECUTED':
       candidate.eligible?'NO_ORDER':'BLOCKED',
-     executionReason:(noFill?.reason??(candidate.reasons??[]).join(','))||null};
+     executionReason:(noFill?[noFill.reason,...(noFill.reasons??[])].join(': '):(candidate.reasons??[]).join(','))||null};
    }),
    noFillReasons,
    blocked:screened.candidates.filter(x=>!x.eligible).map(x=>({symbol:x.symbol,reasons:x.reasons})),
