@@ -52,6 +52,18 @@ export function shouldRetryMkdScan(run,{now=Date.now(),maxAttempts=3,cooldownMs=
  return Number.isFinite(startedAt)&&now-startedAt>=cooldownMs;
 }
 
+/** A completed research scan does not prove that the separate daily PAPER cycle ran. */
+export function shouldRunMkdScanWorkflow({scanRetryRequired,paperEnabled,priorScan,paperCycle,
+ now=Date.now(),retryCooldownMs=60*60*1000}={}){
+ if(scanRetryRequired===true)return true;
+ if(paperEnabled!==true||priorScan?.status!=='SUCCESS'||!hasMkdScanFreshnessEvidence(priorScan))return false;
+ if(!paperCycle)return true;
+ if(paperCycle.status==='SUCCESS')return false;
+ if(!['BLOCKED','FAILED','RUNNING'].includes(paperCycle.status))return true;
+ const startedAt=Date.parse(paperCycle.started_at);
+ return Number.isFinite(startedAt)&&now-startedAt>=retryCooldownMs;
+}
+
 export async function acquireMkdScanLease(client){
  const result=await client.query('SELECT pg_try_advisory_lock($1) AS ok',[ADVISORY_SCAN_LEASE]);
  return result.rows[0]?.ok===true;
