@@ -11,9 +11,9 @@ const admin=new pg.Client({connectionString});
 await admin.connect();
 await admin.query(`CREATE SCHEMA ${schema}`);
 const pool=new pg.Pool({connectionString,max:4});
-async function scopedClient(){
+async function scopedClient(schemaName=schema){
  const client=await pool.connect();
- await client.query(`SET search_path TO ${schema}`);
+ await client.query(`SET search_path TO ${schemaName}`);
  return client;
 }
 const dayStamp=day=>`${day}T20:00:00.000Z`;
@@ -23,30 +23,33 @@ function bar(day,{open=100,high=101,low=99,close=100}={}){
   observedAt:dayStamp(day),provenanceComplete:true,paperEligible:true};
 }
 function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEligible=true,
- dataMode='MKD_CERTIFIED'}={}){
+ dataMode='MKD_CERTIFIED',completeStaged=false}={}){
  const staged=dataMode==='MKD_STAGED_PAPER';
- const normalized=bars.map(x=>staged?{...x,qualityStatus:'staged_unverified',provider:null,revision:null,
-  publishedAt:null,firstAvailableAt:null,paperEligible:false,provenanceComplete:false}:x);
+ const normalized=bars.map(x=>staged?{...x,qualityStatus:'staged_unverified',
+  provider:completeStaged?'yahoo':null,revision:completeStaged?1:null,
+  publishedAt:completeStaged?x.publishedAt:null,firstAvailableAt:completeStaged?x.firstAvailableAt:null,
+  observedAt:completeStaged?x.observedAt:null,paperEligible:false,
+  provenanceComplete:completeStaged}:x);
  return {source:'MKD_VERSIONED_READ_ONLY',mode:'PAPER_CANDIDATES',dataMode,certified:!staged,
   asOf,paperEligible,executionAuthorized:false,paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null,
   paperBlockReasons:paperEligible?[]:['PAPER_PROVENANCE_INCOMPLETE'],counts:{total:1},
   benchmarks:{EUR:{symbol:'EXSA.DE',mic:'XETR',instrumentId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-   identityValid:!staged,sessionCoverageComplete:true,dataFresh:true,provenanceComplete:!staged,
+   identityValid:!staged||completeStaged,sessionCoverageComplete:true,dataFresh:true,provenanceComplete:!staged||completeStaged,
    provider:staged?null:'yahoo',qualityStatus:staged?'staged_unverified':'valid',
    latest:bars.at(-1)?.day,expectedLatestSession:bars.at(-1)?.day}},
-  results:[{id:'FIX.PA',symbol:'FIX.PA',name:'Frozen test fixture',currency:'EUR',source:'MKD',
-   instrumentId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',mic:'XPAR',identityValid:!staged,
-   instrumentIdentity:staged?null:{instrument_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   results:[{id:'FIX.PA',symbol:'FIX.PA',name:'Frozen test fixture',currency:'EUR',source:'MKD',
+   instrumentId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',mic:'XPAR',identityValid:!staged||completeStaged,
+   instrumentIdentity:staged&&!completeStaged?null:{instrument_id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     provider:'yahoo',symbol:'FIX.PA',mic:'XPAR',currency:'EUR',valid_from:'2020-01-01T00:00:00Z',valid_to:null},
    expectedLatestSession:bars.at(-1)?.day,
-   provider:staged?null:'yahoo',qualityStatus:staged?'staged_unverified':'valid',dataQualified:!staged,
-   dataFresh:true,sessionCoverageComplete:true,paperDataTraceable:!staged,paperEligible:!staged,
-   eligible:!staged,signal:'PHASE2_BREAKOUT',asOf:'2026-11-13',last:{day:bars.at(-1)?.day,close:bars.at(-1)?.close},
+   provider:staged&&!completeStaged?null:'yahoo',qualityStatus:staged?'staged_unverified':'valid',dataQualified:!staged,
+   dataFresh:true,sessionCoverageComplete:true,paperDataTraceable:!staged||completeStaged,paperEligible:!staged||completeStaged,
+   eligible:!staged||completeStaged,signal:'PHASE2_BREAKOUT',asOf:'2026-11-13',last:{day:bars.at(-1)?.day,close:bars.at(-1)?.close},
    supportCandidate:96,relativeStrength:6,volumeRatio:2,bars:normalized,
    paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null}]
  };
 }
-let client=null,noFillClient=null;
+let client=null,noFillClient=null,stagedClient=null;
 try{
  client=await scopedClient();
  await client.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
@@ -101,6 +104,28 @@ try{
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
  client.release(); client=null;
 
+ // A staged observation with exact current identity, complete source
+ // provenance and complete venue calendar may create only a local PAPER
+ // order; the quality warning and uncertified flag must persist.
+ const stagedSchema=schema+'_staged';
+ await admin.query(`CREATE SCHEMA ${stagedSchema}`);
+ stagedClient=await scopedClient(stagedSchema);
+ await stagedClient.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
+ await stagedClient.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+ await stagedClient.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
+ const stagedBuy=await executeMkdPaperCycle(stagedClient,{businessDay:'2026-11-16',
+  scan:scan({dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
+   bars:[bar('2026-11-16')]}),...flags});
+ assert.equal(stagedBuy.status,'SUCCESS');assert.equal(stagedBuy.orderCount,1);
+ assert.equal(stagedBuy.positions,1);assert.equal(stagedBuy.cash,399.5);
+ assert.equal(stagedBuy.certified,false);
+ const stagedOrders=await stagedClient.query(`SELECT side,mode FROM orders ORDER BY id`);
+ assert.deepEqual(stagedOrders.rows,[{side:'BUY',mode:'PAPER'}]);
+ const stagedEvents=await stagedClient.query(`SELECT quality_status,data_mode,certified,provider,revision FROM mkd_paper_trade_events`);
+ assert.deepEqual(stagedEvents.rows,[{quality_status:'staged_unverified',data_mode:'MKD_STAGED_PAPER',
+  certified:false,provider:'yahoo',revision:1}]);
+ stagedClient.release();stagedClient=null;
+
  // Missing the first post-signal open is a no-fill; the historical Monday open
  // cannot be silently applied to a Tuesday cycle.
  noFillClient=await scopedClient();
@@ -110,10 +135,12 @@ try{
  assert.equal(noFill.cash,tuesday.cash);assert.equal(noFill.positions,0);
  assert.equal(Number((await noFillClient.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
  noFillClient.release(); noFillClient=null;
- console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; staged blocked; idempotent; cash ≤ 500 EUR; missed open not backfilled');
+ console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; incomplete staged data blocked, complete staged provenance PAPER-only; idempotent; cash ≤ 500 EUR; missed open not backfilled');
 }finally{
  client?.release(); noFillClient?.release();
+ stagedClient?.release();
  await pool.end();
+ await admin.query(`DROP SCHEMA IF EXISTS ${schema}_staged CASCADE`).catch(()=>{});
  await admin.query(`DROP SCHEMA ${schema} CASCADE`).catch(()=>{});
  await admin.end();
 }
