@@ -1,6 +1,6 @@
 import pg from 'pg';
 import {parisClock,selectMarketBatches} from '../src/market-collection-plan.mjs';
-import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
+import {acquireMkdScanLease,isMkdScanWindow,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease,shouldRetryMkdScan,shouldRunMkdScanWorkflow,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
 import {micCandidates,scanMkdUniverse} from '../src/mkd-universe.mjs';
 import {executeMkdPaperCycle} from '../src/mkd-paper-cycle.mjs';
 import {fetchMkdCalendarSessions} from '../src/mkd-readonly.mjs';
@@ -123,7 +123,14 @@ async function executeMkdScan(clock){
   if(!leased)return;
   const existing=await client.query(`SELECT status,attempt_count,started_at,details FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
   const prior=existing.rows[0];
-  if(!shouldRetryMkdScan(prior))return;
+  const scanRetryRequired=shouldRetryMkdScan(prior);
+  let paperCycle=null;
+  if(mkdPaperEnabled){
+   const paper=await client.query('SELECT status,started_at FROM mkd_paper_cycle_runs WHERE business_day=$1',[clock.day]);
+   paperCycle=paper.rows[0]??null;
+  }
+  if(!shouldRunMkdScanWorkflow({scanRetryRequired,paperEnabled:mkdPaperEnabled,priorScan:prior,
+   paperCycle,now:Date.now()}))return;
   const scan=await request('/api/scanner'); // GET only; never calls sync, paper-entry or order routes.
   const expectedCount=Number(scan?.counts?.total);
   if(!Number.isInteger(expectedCount)||expectedCount<1||!Array.isArray(scan.results))
@@ -196,7 +203,7 @@ async function tick(){
  finally{running=false}
 }
 await waitForService();
-process.stdout.write(mkdReadOnly?fmt()+' MKD read-only scanner ready; weekdays from 15:00 Europe/Paris after the daily MKD EOD cycle; PAPER and market collection disabled\n':fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
+process.stdout.write(mkdReadOnly?fmt()+' MKD read-only scanner ready; weekdays from 15:00 Europe/Paris after the daily MKD EOD cycle; PAPER simulation '+(mkdPaperEnabled&&paperOnlyMode&&!brokerEnabled?'enabled':'disabled')+'; broker and market collection disabled\n':fmt()+' paper market collector ready; Europe/Paris 20:45 EUR, 23:45 USD; startup history recovery\n');
 if(process.argv.includes('--once')&&mkdReadOnly){await executeMkdScan(parisClock());await pool.end();process.exit(0)}
 await tick();
 if(process.argv.includes('--once')){

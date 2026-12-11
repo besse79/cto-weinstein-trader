@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {hasMkdScanFreshnessEvidence,isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
+import {hasMkdScanFreshnessEvidence,isMkdScanWindow,normalizeMkdScan,shouldRetryMkdScan,shouldRunMkdScanWorkflow,validateMkdScanFreshness} from '../src/mkd-scan-persistence.mjs';
 
 const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAuthorized:false,
  paperEligible:false,results:[{symbol:'SPY',currency:'USD',source:'MKD',qualityStatus:'staged_unverified',
@@ -68,6 +68,24 @@ test('only complete per-MIC session validation qualifies a prior success as idem
  assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{XETR:'2026-02-30'}}}),false);
  assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:0,sessionByMic:{XETR:'2026-12-09'}}}),false);
  assert.equal(hasMkdScanFreshnessEvidence({sessionValidation:{checkedInstruments:1,sessionByMic:{XETR:'2026-12-09',XNAS:'2026-12-09'}}}),false);
+});
+
+test('a successful daily research scan does not suppress its missing PAPER cycle',()=>{
+ const now=Date.parse('2026-12-11T19:00:00Z');
+ const priorScan={status:'SUCCESS',details:{sessionValidation}};
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:false,paperEnabled:true,priorScan,paperCycle:null,now}),true);
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:false,paperEnabled:true,priorScan,
+  paperCycle:{status:'SUCCESS',started_at:'2026-12-11T18:00:00Z'},now}),false,
+ 'a completed PAPER cycle remains idempotent');
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:false,paperEnabled:true,priorScan,
+  paperCycle:{status:'BLOCKED',started_at:'2026-12-11T18:30:00Z'},now}),false,
+ 'a blocked cycle is not retried every scheduler minute');
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:false,paperEnabled:true,priorScan,
+  paperCycle:{status:'BLOCKED',started_at:'2026-12-11T17:00:00Z'},now}),true,
+ 'a blocked cycle can be retried after the cooldown');
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:false,paperEnabled:false,priorScan,paperCycle:null,now}),false);
+ assert.equal(shouldRunMkdScanWorkflow({scanRetryRequired:true,paperEnabled:false,priorScan:null,paperCycle:null,now}),true,
+ 'scan recovery remains independent of PAPER enablement');
 });
 
 test('invalid source, mode, currency and duplicate symbols fail closed',()=>{
