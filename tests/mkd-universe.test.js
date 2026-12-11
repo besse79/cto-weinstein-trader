@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {micCandidates,resolveMkdIdentity,scanMkdUniverse} from '../src/mkd-universe.mjs';
+import {stagedPaperProvenanceValid} from '../src/mkd-paper-cycle.mjs';
 
 const asOf='2026-12-06T22:00:00Z',now=Date.parse('2026-12-06T23:00:00Z');
 const ids={AAPL:'11111111-1111-4111-8111-111111111111',SPY:'22222222-2222-4222-8222-222222222222',
@@ -193,4 +194,80 @@ test('paper history before first-seen identity remains staged and is blocked whe
  assert.equal(row.paperIdentityValid,true);
  assert.ok(row.reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
  assert.ok(!row.reasons.includes('IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'));
+});
+
+test('staged PAPER requires 52 completed weeks and coherent provenance on every benchmark bar',async()=>{
+ const sessionDays=[];
+ for(let date=Date.parse('2025-12-08T00:00:00Z');date<=Date.parse('2026-12-04T00:00:00Z');date+=86400000){
+  const weekday=new Date(date).getUTCDay();
+  if(weekday>=1&&weekday<=5)sessionDays.push(new Date(date).toISOString().slice(0,10));
+ }
+ assert.equal(sessionDays.length,260);
+ let responseDays=sessionDays;
+ const fixtureFetch=async url=>{
+  const u=new URL(url),symbol=u.searchParams.get('symbol'),mic=u.searchParams.get('mic');
+  if(u.pathname==='/v1/instruments'){
+   const expected=symbol==='AAPL'?'XNAS':'ARCX';
+   if(mic!==expected)return ok({detail:'not found'},404);
+   return ok({symbol,mic,name:symbol,currency:'USD',instrument_id:ids[symbol]});
+  }
+  if(u.pathname==='/v1/observations/bars'){
+   const symbol=Object.keys(ids).find(x=>ids[x]===u.searchParams.get('instrument_id'));
+   const items=responseDays.map((date,index)=>({date,open:100,high:102,low:99,close:101,
+    volume:1000,currency:'USD',quality_status:'staged_unverified',provider:'yahoo',revision:index+1,
+    published_at:date+'T20:00:00Z',first_available_at:date+'T20:01:00Z',
+    observed_at:new Date(Date.parse(date+'T00:00:00Z')+86400000+60000).toISOString()}));
+   return ok({instrument_id:ids[symbol],as_of:asOf,point_in_time_verified:false,paper_eligible:false,
+    instrument_identity:{instrument_id:ids[symbol],provider:'yahoo',symbol,mic:expectedMic(symbol),
+     currency:'USD',valid_from:'2025-01-01T00:00:00Z',valid_to:null},items});
+  }
+  throw Error('Unexpected '+u.pathname);
+ };
+ const run=async days=>{
+  responseDays=days;
+  return scanMkdUniverse({baseUrl:'https://mkd.example',asOf,
+   start:days[0],end:days.at(-1),now,dataMode:'paper',fetchImpl:fixtureFetch,
+   expectedSessionsByMic:{XNAS:days,ARCX:days},
+   instruments:[{symbol:'AAPL',name:'Apple',currency:'USD'}]});
+ };
+ const full=await run(sessionDays);
+ const fullRow=full.results[0];
+ assert.equal(fullRow.weeks,52);
+ assert.equal(fullRow.identityHistoryValid,true);
+ assert.equal(fullRow.paperDataTraceable,true);
+ assert.equal(fullRow.sessionCoverageComplete,true);
+ assert.equal(fullRow.dataFresh,true);
+ assert.ok(!fullRow.reasons.includes('PAPER_HISTORY_BELOW_52_WEEKS'));
+ assert.ok(!fullRow.reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
+ assert.equal(fullRow.paperWarning,'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY');
+ assert.equal(fullRow.dataQualified,false);
+ assert.equal(fullRow.executionAuthorized,false);
+ assert.equal(full.paperEligible,true);
+ const short=await run(sessionDays.slice(5));
+ assert.ok(short.results[0].weeks<52);
+ assert.ok(short.results[0].reasons.includes('PAPER_HISTORY_BELOW_52_WEEKS'));
+ assert.equal(short.results[0].paperEligible,false);
+ responseDays=sessionDays;
+ const incoherent=await scanMkdUniverse({baseUrl:'https://mkd.example',asOf,
+  start:sessionDays[0],end:sessionDays.at(-1),now,dataMode:'paper',
+  expectedSessionsByMic:{XNAS:sessionDays,ARCX:sessionDays},
+  instruments:[{symbol:'AAPL',name:'Apple',currency:'USD'}],fetchImpl:async url=>{
+   const response=await fixtureFetch(url),u=new URL(url);
+   if(u.pathname!=='/v1/observations/bars')return response;
+   const body=await response.json();
+   return ok({...body,items:body.items.map((bar,index)=>index===0
+    ?{...bar,first_available_at:'2025-12-08T19:59:00Z'}:bar)});
+  }});
+ assert.equal(incoherent.results[0].paperDataTraceable,false);
+ assert.ok(incoherent.results[0].reasons.includes('PAPER_PROVENANCE_UNTRACEABLE'));
+});
+
+test('PAPER execution independently rejects incoherent staged trade-bar provenance',()=>{
+ const bar={day:'2026-12-04',source:'MKD',qualityStatus:'staged_unverified',provider:'yahoo',revision:4,
+  publishedAt:'2026-12-04T20:00:00Z',firstAvailableAt:'2026-12-04T20:01:00Z',
+  observedAt:'2026-12-05T00:01:00Z',paperEligible:false};
+ assert.equal(stagedPaperProvenanceValid(bar),true);
+ assert.equal(stagedPaperProvenanceValid({...bar,firstAvailableAt:'2026-12-04T19:59:00Z'}),false);
+ assert.equal(stagedPaperProvenanceValid({...bar,observedAt:'2026-12-04T20:02:00Z'}),false);
+ assert.equal(stagedPaperProvenanceValid({...bar,provider:null}),false);
 });

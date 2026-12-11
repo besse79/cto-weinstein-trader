@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {executeMkdPaperCycle} from '../src/mkd-paper-cycle.mjs';
+import {scanWeinstein} from '../src/weinstein.mjs';
 
 const connectionString=process.env.WEINSTEIN_TEST_DATABASE_URL;
 if(!connectionString||!(process.env.CI==='true'||process.env.WEINSTEIN_ALLOW_ISOLATED_PG_TEST==='1'))
@@ -17,10 +18,20 @@ async function scopedClient(schemaName=schema){
  return client;
 }
 const dayStamp=day=>`${day}T20:00:00.000Z`;
+const dayMs=86400000;
 function bar(day,{open=100,high=101,low=99,close=100}={}){
  return {day,open,high,low,close,volume:100000,source:'MKD',qualityStatus:'valid',
   provider:'yahoo',revision:1,publishedAt:dayStamp(day),firstAvailableAt:dayStamp(day),
   observedAt:dayStamp(day),provenanceComplete:true,paperEligible:true};
+}
+function stagedHistory(){
+ const fridays=Array.from({length:52},(_,index)=>new Date(
+  Date.parse('2026-11-13T00:00:00Z')-(51-index)*7*dayMs).toISOString().slice(0,10));
+ return [...fridays,'2026-11-16'].map(day=>({...bar(day),qualityStatus:'staged_unverified',
+  provider:'yahoo',revision:1,publishedAt:day+'T20:00:00.000Z',
+  firstAvailableAt:day+'T20:01:00.000Z',
+  observedAt:new Date(Date.parse(day+'T00:00:00Z')+dayMs+60000).toISOString(),
+  paperEligible:false,provenanceComplete:true}));
 }
 function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEligible=true,
  dataMode='MKD_CERTIFIED',completeStaged=false,resultOverrides={}}={}){
@@ -46,6 +57,7 @@ function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEli
    dataFresh:true,sessionCoverageComplete:true,paperDataTraceable:!staged||completeStaged,paperEligible:!staged||completeStaged,
    eligible:!staged||completeStaged,signal:'PHASE2_BREAKOUT',asOf:'2026-11-13',last:{day:bars.at(-1)?.day,close:bars.at(-1)?.close},
    supportCandidate:96,relativeStrength:6,volumeRatio:2,bars:normalized,
+   weeks:completeStaged?scanWeinstein(bars,{asOf:String(asOf).slice(0,10)}).weeks:undefined,
    paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null,...resultOverrides}]
  };
 }
@@ -114,8 +126,8 @@ try{
  await stagedClient.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
  await stagedClient.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
  const stagedBuy=await executeMkdPaperCycle(stagedClient,{businessDay:'2026-11-16',
-  scan:scan({dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
-   bars:[bar('2026-11-16')]}),...flags});
+  scan:scan({asOf:'2026-11-18T23:00:00.000Z',dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
+   bars:stagedHistory()}),...flags});
  assert.equal(stagedBuy.status,'SUCCESS');assert.equal(stagedBuy.orderCount,1);
  assert.equal(stagedBuy.positions,1);assert.equal(stagedBuy.cash,399.5);
  assert.equal(stagedBuy.certified,false);

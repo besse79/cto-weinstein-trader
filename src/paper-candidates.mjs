@@ -10,6 +10,17 @@ const weeksMonday=day=>{
 };
 export const PAPER_FEE=0.50;
 /**
+ * Temporary PAPER entry exclusions for the four MKD instruments with
+ * incomplete exchange-session history. The rows remain visible in research
+ * and in MKD; this policy only prevents new Weinstein PAPER entries.
+ */
+export const PAPER_ENTRY_EXCLUSIONS=Object.freeze({
+ 'CSG.AS':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'FDXF':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'HONA':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'TPEIR.AT':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'
+});
+/**
  * Safe, explainable, read-only screening of CURRENT-week paper candidates.
  * Current month's/previous historical signals must not turn into new orders.
  * No price extrapolation, fractional share, automatic order, FX inference.
@@ -51,6 +62,9 @@ export function screenPaperCandidates(scanner,dashboard,{
  const candidates=scanner.results.filter(x=>x?.currency==='EUR')
  .map(x=>{
   const reasons=[];
+  const paperExclusionReason=typeof x?.symbol==='string'
+   ?PAPER_ENTRY_EXCLUSIONS[x.symbol]??null:null;
+  if(paperExclusionReason)reasons.push(paperExclusionReason);
   if(scanner.mode==='RESEARCH_ONLY'||scanner.paperEligible===false||x.paperEligible===false)
    reasons.push('RESEARCH_ONLY_DATA');
   if(typeof x.symbol!=='string'||!x.symbol||counts.get(x.symbol)!==1)
@@ -82,6 +96,7 @@ export function screenPaperCandidates(scanner,dashboard,{
    relativeStrength:x.relativeStrength??null,volumeRatio:x.volumeRatio??null,
    watchScore:x.watchScore??null,quantity:reasons.length?0:(allocation?.quantity??0),
    maxPlannedLoss:reasons.length?null:allocation.maxPlannedLoss,
+   excludedFromPaper:paperExclusionReason!==null,paperExclusionReason,
    fee,eligible:reasons.length===0,
    orderAllowed:reasons.length===0&&orderWindowOpen,
    orderReasons:!orderWindowOpen?['MARKET_CLOSED_WEEKEND']:[],reasons};
@@ -99,7 +114,8 @@ export function screenPaperCandidates(scanner,dashboard,{
    'No FX conversion: USD stocks cannot be bought before reliable historical rates exist.',
    'Without a phase-2 breakout confirmed in the immediately preceding completed week, no purchase.',
    'The 1% stop risk is theoretical and may be exceeded by gaps or execution differences.'
-  ]};
+  ],paperUniverseExclusions:Object.entries(PAPER_ENTRY_EXCLUSIONS)
+   .map(([symbol,reason])=>({symbol,reason}))};
 }
 
 /**
