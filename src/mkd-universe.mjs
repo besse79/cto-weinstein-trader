@@ -203,7 +203,8 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
     const signalEligible=blocked===null&&explanation.eligible===true;
     results[index]={id:instrument.id??instrument.symbol,symbol:instrument.symbol,name:instrument.name,currency:instrument.currency,
      source:asset.source,provider:asset.provider??null,providerAvailable:asset.providerAvailable??false,
-     mic:asset.identity?.mic??null,instrumentId:asset.identity?.instrumentId??null,
+     mic:asset.identity?.mic??null,
+     instrumentId:asset.identity?.instrumentId??asset.identity?.instrument_id??null,
      identityValid:asset.identityValid===true,instrumentIdentity:asset.identityValid?asset.identity:null,
      identityHistoryValid:asset.identityHistoryValid===true,paperIdentityValid:asset.paperIdentityValid===true,
      qualityStatus:asset.qualityStatus??'unavailable',

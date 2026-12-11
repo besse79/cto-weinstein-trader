@@ -134,6 +134,8 @@ test('staged PAPER uses an exact active current identity without projecting it i
   dataMode:'paper',expectedSessionsByMic,instruments:[{symbol:'AC.PA',name:'Accor',currency:'EUR'}],fetchImpl:fixtureFetch});
 
  const complete=await scan(),row=complete.results[0];
+ assert.equal(row.instrumentId,ids['AC.PA']);
+ assert.equal(row.instrumentIdentity.instrument_id,row.instrumentId);
  assert.equal(row.identityValid,true);assert.equal(row.identityHistoryValid,false);
  assert.equal(row.paperIdentityValid,true);assert.equal(row.paperDataTraceable,true);
  assert.equal(row.qualityStatus,'staged_unverified');assert.equal(row.dataQualified,false);
