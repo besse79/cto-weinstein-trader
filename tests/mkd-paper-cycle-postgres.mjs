@@ -23,7 +23,7 @@ function bar(day,{open=100,high=101,low=99,close=100}={}){
   observedAt:dayStamp(day),provenanceComplete:true,paperEligible:true};
 }
 function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEligible=true,
- dataMode='MKD_CERTIFIED',completeStaged=false}={}){
+ dataMode='MKD_CERTIFIED',completeStaged=false,resultOverrides={}}={}){
  const staged=dataMode==='MKD_STAGED_PAPER';
  const normalized=bars.map(x=>staged?{...x,qualityStatus:'staged_unverified',
   provider:completeStaged?'yahoo':null,revision:completeStaged?1:null,
@@ -46,7 +46,7 @@ function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEli
    dataFresh:true,sessionCoverageComplete:true,paperDataTraceable:!staged||completeStaged,paperEligible:!staged||completeStaged,
    eligible:!staged||completeStaged,signal:'PHASE2_BREAKOUT',asOf:'2026-11-13',last:{day:bars.at(-1)?.day,close:bars.at(-1)?.close},
    supportCandidate:96,relativeStrength:6,volumeRatio:2,bars:normalized,
-   paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null}]
+   paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null,...resultOverrides}]
  };
 }
 let client=null,noFillClient=null,stagedClient=null;
@@ -134,12 +134,21 @@ try{
  // cannot be silently applied to a Tuesday cycle.
  noFillClient=await scopedClient();
  const noFill=await executeMkdPaperCycle(noFillClient,{businessDay:'2026-11-18',
-  scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16'),bar('2026-11-17'),bar('2026-11-18')]}),...flags});
+  scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16',{open:80,high:81,low:79,close:80}),
+   bar('2026-11-17',{open:80,high:81,low:79,close:80}),bar('2026-11-18',{open:80,high:81,low:79,close:80})],
+   resultOverrides:{dataFresh:false,supportCandidate:77}}),...flags});
  assert.equal(noFill.status,'SUCCESS');assert.equal(noFill.orderCount,0);
+  assert.deepEqual(noFill.noFillReasons,[{symbol:'FIX.PA',reason:'CANDIDATE_DATA_OR_LOCAL_IDENTITY_BLOCKED',
+  reasons:['DATA_NOT_FRESH']}]);
  assert.equal(noFill.cash,tuesday.cash);assert.equal(noFill.positions,0);
  assert.equal(Number((await noFillClient.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
+ const diagnosticReport=await noFillClient.query(`SELECT details->'noFillReasons' AS reasons,
+  details->'paperCandidates'->0->>'executionReason' AS candidate_reason
+  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-18'`);
+ assert.deepEqual(diagnosticReport.rows[0].reasons[0].reasons,['DATA_NOT_FRESH']);
+ assert.match(diagnosticReport.rows[0].candidate_reason,/DATA_NOT_FRESH/);
  noFillClient.release(); noFillClient=null;
- console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; incomplete staged data blocked, complete staged provenance PAPER-only; idempotent; cash ≤ 500 EUR; missed open not backfilled');
+ console.log('PASS isolated PostgreSQL MKD PAPER buy→mark→sell; blocked data gate subreason persisted; staged provenance PAPER-only; idempotent; cash ≤ 500 EUR');
 }finally{
  client?.release(); noFillClient?.release();
  stagedClient?.release();
