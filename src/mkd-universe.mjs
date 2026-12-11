@@ -23,6 +23,18 @@ function resolvedCalendar(expectedSessionsByMic,mic,start,end,asOf){
 }
 function sameDays(expected,bars){return expected.length>0&&expected.length===bars.length&&
  expected.every((day,i)=>bars[i]?.day===day);}
+// Weinstein requires 40 completed weeks for an entry signal. Keep a modest
+// calendar buffer around that minimum strategy depth; older gaps outside the
+// evaluated window cannot invalidate today's staged PAPER simulation.
+const PAPER_HISTORY_DAYS=300;
+function samePaperWindowDays(expected,bars,asOf){
+ if(!Array.isArray(bars)||!bars.length)return false;
+ const cutoff=new Date(Date.parse(asOf.slice(0,10)+'T00:00:00Z')-PAPER_HISTORY_DAYS*dayMs)
+  .toISOString().slice(0,10);
+ const expectedWindow=expected.filter(day=>day>=cutoff&&day<=asOf.slice(0,10));
+ const barsWindow=bars.filter(bar=>bar.day>=cutoff&&bar.day<=asOf.slice(0,10)).map(bar=>bar.day);
+ return expectedWindow.length>0&&sameDays(expectedWindow,barsWindow.map(day=>({day})));
+}
 function identityCoversObservedHistory(identity,bars){
  if(!identity||!Array.isArray(bars)||!bars.length)return false;
  const validFromDay=String(identity.valid_from??'').slice(0,10);
@@ -85,6 +97,16 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
  const bars=observations.bars;
  const identityValid=!!observations.instrumentIdentity;
  const identityHistoryValid=identityCoversObservedHistory(observations.instrumentIdentity,bars);
+ const identity=observations.instrumentIdentity;
+ // MKD valid_from is the identifier record's first-seen timestamp, not a
+ // historical listing-effective date. PAPER may use staged observations
+ // only when the exact UUID/symbol/MIC/currency identity is active at asOf;
+ // backtests and certified reads retain the full point-in-time history gate.
+ const paperIdentityValid=!!identity&&identity.instrument_id===resolved.identity.instrumentId&&
+  identity.symbol===instrument.symbol&&identity.mic===resolved.identity.mic&&
+  identity.currency===instrument.currency&&typeof identity.provider==='string'&&!!identity.provider&&
+  Number.isFinite(Date.parse(identity.valid_from))&&Date.parse(identity.valid_from)<=Date.parse(asOf)&&
+  (identity.valid_to===null||Number.isFinite(Date.parse(identity.valid_to))&&Date.parse(identity.valid_to)>Date.parse(asOf));
  const barProvenanceComplete=bars.length>0&&bars.every(x=>x.source==='MKD'&&
   ['valid','staged_unverified'].includes(x.qualityStatus)&&
   typeof x.provider==='string'&&!!x.provider&&Number.isInteger(x.revision)&&x.revision>0&&
@@ -92,9 +114,10 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
   typeof x.firstAvailableAt==='string'&&Number.isFinite(Date.parse(x.firstAvailableAt))&&
   typeof x.observedAt==='string'&&Number.isFinite(Date.parse(x.observedAt))&&
   x.currency===instrument.currency&&(x.qualityStatus==='valid'||x.paperEligible===false));
- const paperDataTraceable=identityValid&&identityHistoryValid&&barProvenanceComplete;
+ const identityForMode=dataMode==='paper'?paperIdentityValid:identityHistoryValid;
+ const paperDataTraceable=identityValid&&identityForMode&&barProvenanceComplete;
  const traceBlock=!identityValid?'MKD_INSTRUMENT_IDENTITY_UNAVAILABLE':
-  !identityHistoryValid?'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY':
+  !identityForMode?(dataMode==='paper'?'MKD_IDENTITY_NOT_ACTIVE_AT_AS_OF':'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY'):
   !barProvenanceComplete?'PAPER_PROVENANCE_INCOMPLETE':null;
  return {instrument,identity:observations.instrumentIdentity??resolved.identity,source:'MKD',provider:observations.provider,
   qualityStatus:observations.qualityStatus,bars,coverage:{barCount:bars.length,
@@ -102,7 +125,7 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
   provenance:{observedAt:bars.at(-1)?.observedAt??null,
    publishedAt:bars.at(-1)?.publishedAt??null,revision:bars.at(-1)?.revision??null},
   dataQualified:dataMode==='certified'&&observations.verified===true&&observations.qualityStatus==='valid',
-  identityValid,identityHistoryValid,
+  identityValid,identityHistoryValid,paperIdentityValid,
   identity:observations.instrumentIdentity??resolved.identity,
   paperDataTraceable,
   paperEligible:false,executionAuthorized:false,eligible:false,
@@ -111,7 +134,7 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
    :dataMode==='paper'?(bars.length?null:'NO_OBSERVATIONS')
    :(bars.length?traceBlock:'NO_QUALIFIED_OBSERVATIONS'),
   blockedReasons:[
-   ...(identityValid&&!identityHistoryValid?['IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY']:[]),
+   ...(identityValid&&!identityForMode?[dataMode==='paper'?'MKD_IDENTITY_NOT_ACTIVE_AT_AS_OF':'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY']:[]),
    ...bars.flatMap(x=>x.blockedReasons??[])
   ],warning:observations.warning};
 }
@@ -154,8 +177,10 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
     const assetCalendar=resolvedCalendar(expectedSessionsByMic,asset.identity?.mic,start,end,asOf);
     const benchmarkCalendar=resolvedCalendar(expectedSessionsByMic,BENCHMARKS[instrument.currency]?.mic,start,end,asOf);
     const sessionsMatch=!['certified','paper'].includes(dataMode)||
-      (assetCalendar.available&&benchmarkCalendar.available&&sameDays(assetCalendar.days,bars)&&
-       sameDays(benchmarkCalendar.days,bench?.bars??[]));
+      (assetCalendar.available&&benchmarkCalendar.available&&(dataMode==='paper'
+       ?samePaperWindowDays(assetCalendar.days,bars,asOf)&&
+        samePaperWindowDays(benchmarkCalendar.days,bench?.bars??[],asOf)
+       :sameDays(assetCalendar.days,bars)&&sameDays(benchmarkCalendar.days,bench?.bars??[])));
     const lastDay=bars.at(-1)?.day??null;
     // Freshness uses the last expected session for this MIC, not a fixed
     // number of calendar days or another exchange's benchmark schedule.
@@ -168,7 +193,8 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
       Number.isFinite(Date.parse(x.firstAvailableAt))&&typeof x.observedAt==='string'&&
       Number.isFinite(Date.parse(x.observedAt))&&['valid','staged_unverified'].includes(x.qualityStatus));
     const blocked=asset.exclusionReason??(!bench?.bars?.length?'BENCHMARK_UNAVAILABLE':
-      ['certified','paper'].includes(dataMode)&&asset.identityHistoryValid!==true?'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY':
+      dataMode==='certified'&&asset.identityHistoryValid!==true?'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY':
+      dataMode==='paper'&&asset.paperIdentityValid!==true?'MKD_IDENTITY_NOT_ACTIVE_AT_AS_OF':
       dataMode==='certified'&&bench.qualityStatus!=='valid'?'BENCHMARK_NOT_CERTIFIED':
       dataMode==='paper'&&!paperTrace?'PAPER_PROVENANCE_UNTRACEABLE':
       ['certified','paper'].includes(dataMode)&&(!assetCalendar.available||!benchmarkCalendar.available)?'SESSION_CALENDAR_UNAVAILABLE':
@@ -179,7 +205,7 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
      source:asset.source,provider:asset.provider??null,providerAvailable:asset.providerAvailable??false,
      mic:asset.identity?.mic??null,instrumentId:asset.identity?.instrumentId??null,
      identityValid:asset.identityValid===true,instrumentIdentity:asset.identityValid?asset.identity:null,
-     identityHistoryValid:asset.identityHistoryValid===true,
+     identityHistoryValid:asset.identityHistoryValid===true,paperIdentityValid:asset.paperIdentityValid===true,
      qualityStatus:asset.qualityStatus??'unavailable',
      coverage:asset.coverage??{barCount:0,firstDay:null,lastDay:null},provenance:asset.provenance??null,
      last:bars.at(-1)?{day:bars.at(-1).day,close:bars.at(-1).close}:null,
@@ -215,7 +241,8 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
    const b=benchmarkAssets[currency];
    if(!b?.bars?.length)return false;
    const calendar=resolvedCalendar(expectedSessionsByMic,BENCHMARKS[currency].mic,start,end,asOf);
-   const complete=calendar.available&&sameDays(calendar.days,b.bars);
+   const complete=calendar.available&&(dataMode==='paper'
+    ?samePaperWindowDays(calendar.days,b.bars,asOf):sameDays(calendar.days,b.bars));
    if(certified)return complete&&!!b.instrumentIdentity&&b.qualityStatus==='valid'&&b.bars.every(x=>typeof x.observedAt==='string');
    return complete&&!!b.instrumentIdentity&&b.bars.every(x=>x.source==='MKD'&&typeof x.provider==='string'&&!!x.provider&&
     Number.isInteger(x.revision)&&x.revision>0&&typeof x.publishedAt==='string'&&
@@ -237,7 +264,8 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
   benchmarks:Object.fromEntries(Object.entries(benchmarkAssets).map(([currency,x])=>{
    const mic=BENCHMARKS[currency].mic;
    const calendar=resolvedCalendar(expectedSessionsByMic,mic,start,end,asOf);
-   const complete=calendar.available&&sameDays(calendar.days,x.bars??[]);
+   const complete=calendar.available&&(dataMode==='paper'
+    ?samePaperWindowDays(calendar.days,x.bars??[],asOf):sameDays(calendar.days,x.bars??[]));
    return [currency,{symbol:BENCHMARKS[currency].symbol,mic,
     instrumentId:x.instrumentId??null,identityValid:!!x.instrumentIdentity,
     qualityStatus:x.qualityStatus??'unavailable',provider:x.provider??null,
