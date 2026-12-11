@@ -142,3 +142,33 @@ test('MKD research-only mode cannot turn local PostgreSQL candles into PAPER ent
  assert.ok(blocked.candidates[0].reasons.includes('MKD_RESEARCH_ONLY_LOCAL_DATA_NOT_VERIFIED'));
  assert.equal(applyPaperDataSourceGate(screened,{mkdReadOnlyEnabled:false}),screened);
 });
+
+test('only the four incomplete MKD histories are excluded from PAPER while rows stay visible',()=>{
+ const allowed=make('ALLOWED.PA');
+ const excluded=['CSG.AS','FDXF','HONA','TPEIR.AT'].map((symbol,index)=>
+  make(symbol,{id:index+10,currency:symbol==='FDXF'||symbol==='HONA'?'USD':'EUR'}));
+ const unrelatedIncomplete=make('OTHER.PA',{id:20,paperEligible:false});
+ const result=screenPaperCandidates(scan([allowed,...excluded,unrelatedIncomplete]),account,
+  {asOf:monday,benchmarkDay:friday});
+ const allowedRow=result.candidates.find(x=>x.symbol==='ALLOWED.PA');
+ assert.equal(allowedRow.eligible,true);
+ for(const symbol of ['CSG.AS','TPEIR.AT']){
+  const row=result.candidates.find(x=>x.symbol===symbol);
+  assert.equal(row.eligible,false);
+  assert.equal(row.orderAllowed,false);
+  assert.equal(row.quantity,0);
+  assert.equal(row.excludedFromPaper,true);
+  assert.ok(row.reasons.includes('TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'));
+ }
+ assert.deepEqual(result.paperUniverseExclusions,[
+  {symbol:'CSG.AS',reason:'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'},
+  {symbol:'FDXF',reason:'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'},
+  {symbol:'HONA',reason:'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'},
+  {symbol:'TPEIR.AT',reason:'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'}
+ ]);
+ assert.equal(result.eligibleCount,1);
+ const other=result.candidates.find(x=>x.symbol==='OTHER.PA');
+ assert.equal(other.eligible,false);
+ assert.ok(other.reasons.includes('RESEARCH_ONLY_DATA'));
+ assert.ok(!other.reasons.includes('TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'));
+});

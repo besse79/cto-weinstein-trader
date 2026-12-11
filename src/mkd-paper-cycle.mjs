@@ -10,10 +10,14 @@ const validDay=x=>typeof x==='string'&&DAY.test(x)&&
 const provenanceOk=bar=>bar?.source==='MKD'&&bar.qualityStatus==='valid'&&
  typeof bar.provider==='string'&&bar.provider.length>0&&Number.isInteger(bar.revision)&&bar.revision>0&&
  validTimestamp(bar.publishedAt)&&validTimestamp(bar.firstAvailableAt)&&validTimestamp(bar.observedAt);
-const stagedTraceOk=bar=>bar?.source==='MKD'&&bar.qualityStatus==='staged_unverified'&&
+export const stagedPaperProvenanceValid=bar=>bar?.source==='MKD'&&bar.qualityStatus==='staged_unverified'&&
  typeof bar.provider==='string'&&bar.provider.length>0&&Number.isInteger(bar.revision)&&bar.revision>0&&
  validTimestamp(bar.publishedAt)&&validTimestamp(bar.firstAvailableAt)&&
- validTimestamp(bar.observedAt)&&bar.paperEligible===false;
+ validTimestamp(bar.observedAt)&&Date.parse(bar.publishedAt)<=Date.parse(bar.firstAvailableAt)&&
+ Date.parse(bar.firstAvailableAt)<=Date.parse(bar.observedAt)&&
+ validDay(bar.day)&&bar.day<new Date(bar.observedAt).toISOString().slice(0,10)&&
+ bar.paperEligible===false;
+const stagedTraceOk=stagedPaperProvenanceValid;
 export function explainMkdPaperRowDataGate(row,mode,cutoff){
  const reasons=[];
  if(!row)return ['MKD_PAPER_ROW_MISSING'];
@@ -24,6 +28,8 @@ export function explainMkdPaperRowDataGate(row,mode,cutoff){
  if(row.dataFresh!==true)reasons.push('DATA_NOT_FRESH');
  if(row.identityValid!==true)reasons.push('MKD_IDENTITY_NOT_VALID');
  if(row.paperDataTraceable!==true)reasons.push('PAPER_PROVENANCE_INCOMPLETE');
+ if(mode==='MKD_STAGED_PAPER'&&(!Number.isInteger(row.weeks)||row.weeks<52))
+  reasons.push('PAPER_HISTORY_BELOW_52_WEEKS');
  const cut=Date.parse(cutoff);
  if(!Number.isFinite(cut)||!validDay(String(cutoff).slice(0,10)))return [...new Set([...reasons,'INVALID_PAPER_CUTOFF'])];
  const identity=row.instrumentIdentity;
@@ -75,6 +81,13 @@ export function explainMkdPaperRowDataGate(row,mode,cutoff){
     if(!validTimestamp(bar?.publishedAt))reasons.push(`BAR_${index}_PUBLISHED_AT_INVALID`);
     if(!validTimestamp(bar?.firstAvailableAt))reasons.push(`BAR_${index}_FIRST_AVAILABLE_AT_INVALID`);
     if(!validTimestamp(bar?.observedAt))reasons.push(`BAR_${index}_OBSERVED_AT_INVALID`);
+    if(validTimestamp(bar?.publishedAt)&&validTimestamp(bar?.firstAvailableAt)&&
+       Date.parse(bar.publishedAt)>Date.parse(bar.firstAvailableAt)||
+       validTimestamp(bar?.firstAvailableAt)&&validTimestamp(bar?.observedAt)&&
+       Date.parse(bar.firstAvailableAt)>Date.parse(bar.observedAt)||
+       validDay(bar?.day)&&validTimestamp(bar?.observedAt)&&
+       bar.day>=new Date(bar.observedAt).toISOString().slice(0,10))
+     reasons.push(`BAR_${index}_STAGED_TIMESTAMP_ORDER_INVALID`);
     if(bar?.paperEligible!==false)reasons.push(`BAR_${index}_PAPER_FLAG_INVALID`);
    }
   });

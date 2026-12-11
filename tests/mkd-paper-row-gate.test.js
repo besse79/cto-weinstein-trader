@@ -18,11 +18,25 @@ test('current valid identity and complete certified bars pass without changing e
 });
 
 test('complete staged provenance passes only in staged PAPER mode',()=>{
- const stagedBar={...bar,qualityStatus:'staged_unverified',paperEligible:false};
- assert.deepEqual(explainMkdPaperRowDataGate(row({qualityStatus:'staged_unverified',bars:[stagedBar]}),
+ const stagedBars=Array.from({length:52},(_,index)=>{
+  const day=new Date(Date.parse('2025-12-12T00:00:00Z')+index*7*86400000).toISOString().slice(0,10);
+  const observedAt=new Date(Date.parse(day+'T00:00:00Z')+86400000+60000).toISOString();
+  return {...bar,day,qualityStatus:'staged_unverified',paperEligible:false,
+   publishedAt:day+'T20:00:00.000Z',firstAvailableAt:day+'T20:01:00.000Z',observedAt};
+ });
+ assert.deepEqual(explainMkdPaperRowDataGate(row({qualityStatus:'staged_unverified',bars:stagedBars,weeks:52}),
   'MKD_STAGED_PAPER',cutoff),[]);
- assert.ok(explainMkdPaperRowDataGate(row({qualityStatus:'staged_unverified',bars:[stagedBar]}),
+ assert.ok(explainMkdPaperRowDataGate(row({qualityStatus:'staged_unverified',bars:stagedBars,weeks:52}),
   'MKD_CERTIFIED',cutoff).includes('ROW_QUALITY_NOT_VALID'));
+});
+
+test('staged PAPER below 52 weeks is blocked by the ledger gate itself',()=>{
+ const stagedBar={...bar,qualityStatus:'staged_unverified',paperEligible:false,
+  publishedAt:'2026-12-10T20:00:00.000Z',firstAvailableAt:'2026-12-10T20:01:00.000Z',
+  observedAt:'2026-12-11T00:01:00.000Z'};
+ const reasons=explainMkdPaperRowDataGate(row({qualityStatus:'staged_unverified',bars:[stagedBar],weeks:51}),
+  'MKD_STAGED_PAPER',cutoff);
+ assert.ok(reasons.includes('PAPER_HISTORY_BELOW_52_WEEKS'));
 });
 
 test('freshness, session completeness, identity presence and provenance failures are reported individually',()=>{

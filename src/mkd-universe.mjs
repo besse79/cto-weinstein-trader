@@ -23,10 +23,9 @@ function resolvedCalendar(expectedSessionsByMic,mic,start,end,asOf){
 }
 function sameDays(expected,bars){return expected.length>0&&expected.length===bars.length&&
  expected.every((day,i)=>bars[i]?.day===day);}
-// Weinstein requires 40 completed weeks for an entry signal. Keep a modest
-// calendar buffer around that minimum strategy depth; older gaps outside the
-// evaluated window cannot invalidate today's staged PAPER simulation.
-const PAPER_HISTORY_DAYS=300;
+// Staged PAPER needs 52 complete weeks, roughly 364 calendar days. Gaps
+// outside the evaluated window do not invalidate today's simulation.
+const PAPER_HISTORY_DAYS=364;
 function samePaperWindowDays(expected,bars,asOf){
  if(!Array.isArray(bars)||!bars.length)return false;
  const cutoff=new Date(Date.parse(asOf.slice(0,10)+'T00:00:00Z')-PAPER_HISTORY_DAYS*dayMs)
@@ -34,6 +33,12 @@ function samePaperWindowDays(expected,bars,asOf){
  const expectedWindow=expected.filter(day=>day>=cutoff&&day<=asOf.slice(0,10));
  const barsWindow=bars.filter(bar=>bar.day>=cutoff&&bar.day<=asOf.slice(0,10)).map(bar=>bar.day);
  return expectedWindow.length>0&&sameDays(expectedWindow,barsWindow.map(day=>({day})));
+}
+function stagedTimestampOrderIsValid(bar){
+ const published=Date.parse(bar?.publishedAt),available=Date.parse(bar?.firstAvailableAt),observed=Date.parse(bar?.observedAt);
+ return Number.isFinite(published)&&Number.isFinite(available)&&Number.isFinite(observed)&&
+  published<=available&&available<=observed&&
+  bar.day<new Date(observed).toISOString().slice(0,10);
 }
 function identityCoversObservedHistory(identity,bars){
  if(!identity||!Array.isArray(bars)||!bars.length)return false;
@@ -113,6 +118,7 @@ async function loadAsset({instrument,baseUrl,start,end,asOf,fetchImpl,now,dataMo
   typeof x.publishedAt==='string'&&Number.isFinite(Date.parse(x.publishedAt))&&
   typeof x.firstAvailableAt==='string'&&Number.isFinite(Date.parse(x.firstAvailableAt))&&
   typeof x.observedAt==='string'&&Number.isFinite(Date.parse(x.observedAt))&&
+  (x.qualityStatus!=='staged_unverified'||stagedTimestampOrderIsValid(x))&&
   x.currency===instrument.currency&&(x.qualityStatus==='valid'||x.paperEligible===false));
  const identityForMode=dataMode==='paper'?paperIdentityValid:identityHistoryValid;
  const paperDataTraceable=identityValid&&identityForMode&&barProvenanceComplete;
@@ -191,12 +197,16 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
       Number.isInteger(x.revision)&&x.revision>0&&typeof x.publishedAt==='string'&&
       Number.isFinite(Date.parse(x.publishedAt))&&typeof x.firstAvailableAt==='string'&&
       Number.isFinite(Date.parse(x.firstAvailableAt))&&typeof x.observedAt==='string'&&
-      Number.isFinite(Date.parse(x.observedAt))&&['valid','staged_unverified'].includes(x.qualityStatus));
+      Number.isFinite(Date.parse(x.observedAt))&&
+      (x.qualityStatus!=='staged_unverified'||stagedTimestampOrderIsValid(x))&&
+      ['valid','staged_unverified'].includes(x.qualityStatus));
+    const paperHistoryDepthReady=dataMode!=='paper'||Number.isInteger(scan.weeks)&&scan.weeks>=52;
     const blocked=asset.exclusionReason??(!bench?.bars?.length?'BENCHMARK_UNAVAILABLE':
       dataMode==='certified'&&asset.identityHistoryValid!==true?'IDENTITY_VALIDITY_DOES_NOT_COVER_FULL_HISTORY':
       dataMode==='paper'&&asset.paperIdentityValid!==true?'MKD_IDENTITY_NOT_ACTIVE_AT_AS_OF':
       dataMode==='certified'&&bench.qualityStatus!=='valid'?'BENCHMARK_NOT_CERTIFIED':
       dataMode==='paper'&&!paperTrace?'PAPER_PROVENANCE_UNTRACEABLE':
+      dataMode==='paper'&&!paperHistoryDepthReady?'PAPER_HISTORY_BELOW_52_WEEKS':
       ['certified','paper'].includes(dataMode)&&(!assetCalendar.available||!benchmarkCalendar.available)?'SESSION_CALENDAR_UNAVAILABLE':
       ['certified','paper'].includes(dataMode)&&!fresh?'DATA_STALE_OR_FUTURE':
       ['certified','paper'].includes(dataMode)&&!sessionsMatch?'SESSION_COVERAGE_MISMATCH':null);
@@ -244,12 +254,15 @@ export async function scanMkdUniverse({instruments,baseUrl,asOf,start,end,fetchI
    const calendar=resolvedCalendar(expectedSessionsByMic,BENCHMARKS[currency].mic,start,end,asOf);
    const complete=calendar.available&&(dataMode==='paper'
     ?samePaperWindowDays(calendar.days,b.bars,asOf):sameDays(calendar.days,b.bars));
+   const enoughWeeks=!certified&&scanWeinstein(b.bars,{asOf:asOf.slice(0,10)}).weeks>=52;
    if(certified)return complete&&!!b.instrumentIdentity&&b.qualityStatus==='valid'&&b.bars.every(x=>typeof x.observedAt==='string');
-   return complete&&!!b.instrumentIdentity&&b.bars.every(x=>x.source==='MKD'&&typeof x.provider==='string'&&!!x.provider&&
+   return complete&&enoughWeeks&&!!b.instrumentIdentity&&b.bars.every(x=>x.source==='MKD'&&typeof x.provider==='string'&&!!x.provider&&
     Number.isInteger(x.revision)&&x.revision>0&&typeof x.publishedAt==='string'&&
     Number.isFinite(Date.parse(x.publishedAt))&&typeof x.firstAvailableAt==='string'&&
     Number.isFinite(Date.parse(x.firstAvailableAt))&&typeof x.observedAt==='string'&&
-    Number.isFinite(Date.parse(x.observedAt))&&['valid','staged_unverified'].includes(x.qualityStatus));
+    Number.isFinite(Date.parse(x.observedAt))&&
+    (x.qualityStatus!=='staged_unverified'||stagedTimestampOrderIsValid(x))&&
+    ['valid','staged_unverified'].includes(x.qualityStatus));
   });
  const paperBlockReasons=[...new Set([
   ...(benchmarksReady?[]:['BENCHMARK_QUALITY_PROVENANCE_OR_MIC_CALENDAR_INCOMPLETE']),
