@@ -253,7 +253,11 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     [businessDay])).rows[0] : null;
   const previous=new Map((recorded?.pending??[]).map(p=>[p.symbol,p]));
   if(screened.orderWindowOpen&&scan.paperEligible){
-   for(const candidate of screened.candidates){
+   let unreserved=ledger.cash;
+   const priorities=new Map([...previous.keys()].map((symbol,index)=>[symbol,index]));
+   const ordered=[...screened.candidates].sort((a,b)=>
+    (priorities.get(a.symbol)??Infinity)-(priorities.get(b.symbol)??Infinity));
+   for(const candidate of ordered){
     if(!candidate.eligible)continue;
     if(!candidate.orderAllowed){noFillReasons.push({symbol:candidate.symbol,
      reason:(candidate.orderReasons??[]).join(',')||'ORDER_WINDOW_CLOSED'});continue;}
@@ -277,9 +281,18 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
       Date.parse(scan.asOf)<Date.parse(session.openAt) &&
       Date.now()<Date.parse(session.openAt) && row.last.day===signalDay &&
       candidate.quantity>0){
+     if(ledger.positions.size+pending.length>=4){
+      noFillReasons.push({symbol:row.symbol,reason:'MAX_POSITIONS'});continue;
+     }
+     const budget=sizePaperPosition({cash:unreserved,entry:candidate.quotePrice,stop:candidate.stop,
+       riskFraction:0.01,maxAllocationFraction:0.25,fee});
+     if(!budget.eligible){
+      noFillReasons.push({symbol:row.symbol,reason:budget.reason});continue;
+     }
+     unreserved=budget.cashRemaining;
      pending.push({symbol:row.symbol,iid:row.instrumentId,mic:row.mic,
       session:session.day,openAt:session.openAt,signalDay,stop:candidate.stop,
-      quantity:candidate.quantity,asOf:scan.asOf});
+      quantity:budget.quantity,asOf:scan.asOf});
      noFillReasons.push({symbol:row.symbol,reason:'PENDING_VERIFIED_NEXT_OPEN'});continue;
     }
     if(!firstAfter){noFillReasons.push({symbol:candidate.symbol,reason:'FIRST_POST_SIGNAL_SESSION_NOT_AVAILABLE'});continue;}
@@ -303,25 +316,27 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     const sizing=sizePaperPosition({cash:ledger.cash,entry:price,stop,fee,
      riskFraction:0.01,maxAllocationFraction:0.25});
     if(!sizing.eligible){noFillReasons.push({symbol:candidate.symbol,reason:sizing.reason??'RISK_SIZE_REJECTED'});continue;}
-    if(deferred && sizing.quantity!==previousOrder.quantity){
+    if(deferred && (!Number.isSafeInteger(previousOrder.quantity)||previousOrder.quantity<=0||
+       sizing.quantity<previousOrder.quantity)){
      noFillReasons.push({symbol:candidate.symbol,reason:'PENDING_SIZE_CHANGED'});continue;
     }
+    const quantity=deferred?previousOrder.quantity:sizing.quantity;
     if(ledger.positions.has(candidate.symbol)||ledger.positions.size>=4){
      noFillReasons.push({symbol:candidate.symbol,reason:ledger.positions.has(candidate.symbol)?'ALREADY_HELD':'MAX_POSITIONS'});continue;
     }
-    const cost=round(sizing.quantity*price+fee);
+    const cost=round(quantity*price+fee);
     if(cost>ledger.cash+1e-8){noFillReasons.push({symbol:candidate.symbol,reason:'INSUFFICIENT_CASH'});continue;}
     const order=await db.query(`INSERT INTO orders(instrument_id,side,qty,price,fee,stop,mode)
      VALUES($1,'BUY',$2,$3,$4,$5,'PAPER') RETURNING id`,
-     [instrument.id,sizing.quantity,price,fee,stop]);
+     [instrument.id,quantity,price,fee,stop]);
     await writeTradeEvent(db,{orderId:order.rows[0].id,instrumentId:instrument.id,row,
      side:'BUY',signalDay,fillDay:firstAfter.day,scan});
     await db.query(`INSERT INTO risk_stops(instrument_id,initial_stop,current_stop,entry_price,peak_price)
      VALUES($1,$2,$2,$3,$3) ON CONFLICT(instrument_id) DO NOTHING`,[instrument.id,stop,price]);
     await db.query(`INSERT INTO paper_stop_evaluations(instrument_id,day,action)
      VALUES($1,$2,'HOLD') ON CONFLICT DO NOTHING`,[instrument.id,firstAfter.day]);
-    ledger.cash=round(ledger.cash-cost);ledger.positions.set(candidate.symbol,sizing.quantity);
-    orderCount++;buys.push({symbol:candidate.symbol,orderId:order.rows[0].id,qty:sizing.quantity,
+    ledger.cash=round(ledger.cash-cost);ledger.positions.set(candidate.symbol,quantity);
+    orderCount++;buys.push({symbol:candidate.symbol,orderId:order.rows[0].id,qty:quantity,
      price,fillDay:firstAfter.day,signalDay,stop,quality:row.qualityStatus,
      warning:row.paperWarning??scan.paperWarning??null});
    }
