@@ -105,7 +105,7 @@ export async function persistMkdScan(client,{businessDay,scan,expectedCount,sess
   if(previous.rows[0]){
    runId=previous.rows[0].id;
    await client.query(`UPDATE mkd_scanner_runs SET status='RUNNING',started_at=now(),finished_at=NULL,
-    attempt_count=attempt_count+1,error=NULL WHERE id=$1`,[runId]);
+    attempt_count=attempt_count+1,error=NULL,expected_count=$2 WHERE id=$1`,[runId,expectedCount]);
    await client.query('DELETE FROM mkd_scanner_results WHERE run_id=$1',[runId]);
   }else{
    const created=await client.query(`INSERT INTO mkd_scanner_runs
