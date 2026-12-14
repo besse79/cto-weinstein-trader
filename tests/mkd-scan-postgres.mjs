@@ -1,3 +1,4 @@
+import {testDispatch} from './mkd-paper-dispatch-postgres.mjs';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {acquireMkdScanLease,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease} from '../src/mkd-scan-persistence.mjs';
@@ -16,6 +17,7 @@ const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAutho
    reasons:['MIC_MAPPING_UNAVAILABLE'],eligible:false,paperEligible:false,executionAuthorized:false}
  ]};
 try{
+ await testDispatch(pool,scan,sessionValidation);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[day]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[retryDay]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[legacyDay]);

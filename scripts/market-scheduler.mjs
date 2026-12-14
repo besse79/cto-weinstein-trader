@@ -1,3 +1,4 @@
+import {claimMissingPaperCycle,sameUniverse} from '../src/mkd-paper-dispatch.mjs';
 import {paperCalendarPlan} from '../src/mkd-calendar-plan.mjs';
 import pg from 'pg';
 import {parisClock,selectMarketBatches} from '../src/market-collection-plan.mjs';
@@ -122,27 +123,38 @@ async function executeMkdScan(clock){
  try{
   leased=await acquireMkdScanLease(client);
   if(!leased)return;
-  const existing=await client.query(`SELECT status,attempt_count,started_at,details FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
+  const existing=await client.query(`SELECT id,status,attempt_count,started_at,details,scanned_count,expected_count FROM mkd_scanner_runs WHERE business_day=$1`,[clock.day]);
   const prior=existing.rows[0];
-  if(!shouldRetryMkdScan(prior))return;
+  const recover=!shouldRetryMkdScan(prior);
+  if(recover&&(!mkdPaperEnabled||!paperOnlyMode||brokerEnabled||!mkdReadOnly||
+    !await claimMissingPaperCycle(client,clock.day,prior)))return;
   const universe=mkdPaperEnabled?await request('/api/universe'):null;
   const prepared=mkdPaperEnabled?await paperCalendarPlan({day:clock.day,baseUrl:process.env.MKD_API_URL,
    instruments:universe?.batches?.flatMap(batch=>batch.instruments)}):null;
-  const scan=await request('/api/scanner'); // GET only; never calls sync, paper-entry or order routes.
-  const expectedCount=Number(scan?.counts?.total);
-  if(!Number.isInteger(expectedCount)||expectedCount<1||!Array.isArray(scan.results))
-   throw Error('MKD_SCAN_RESULT_COUNT_INVALID');
-  const mics=[...new Set(scan.results.filter(row=>row?.identityValid===true&&row.mic&&row.last?.day)
-   .map(row=>row.mic))].sort();
-  const start=offsetDay(clock.day,-14),endExclusive=clock.day;
-  const calendars=prepared?.short??Object.fromEntries(await Promise.all(mics.map(async mic=>{
-   const calendar=await fetchMkdCalendarSessions({baseUrl:process.env.MKD_API_URL,mic,start,endExclusive});
-   return [mic,calendar.days];
-  })));
-  const sessionValidation=validateMkdScanFreshness(scan,calendars);
-  const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount,sessionValidation});
-  process.stdout.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' '+result.status+' ('+result.rows+'/'+result.expected+')\n');
-  if(mkdPaperEnabled&&result.status==='SUCCESS'){
+  if(recover){
+   // A previous validated research scan must remain intact. Re-read all
+   // PAPER evidence at the new cutoff, with the original instrument set.
+   const rows=(await client.query('SELECT symbol,currency FROM mkd_scanner_results WHERE run_id=$1',[prior.id])).rows;
+   if(rows.length!==prior.expected_count||!sameUniverse(prepared.instruments,rows))
+    throw Error('MKD_PAPER_UNIVERSE_CHANGED');
+  }else{
+   const scan=await request('/api/scanner'); // GET only; never calls sync, paper-entry or order routes.
+   const expectedCount=Number(scan?.counts?.total);
+   if(!Number.isInteger(expectedCount)||expectedCount<1||!Array.isArray(scan.results))
+    throw Error('MKD_SCAN_RESULT_COUNT_INVALID');
+   const mics=[...new Set(scan.results.filter(row=>row?.identityValid===true&&row.mic&&row.last?.day)
+    .map(row=>row.mic))].sort();
+   const start=offsetDay(clock.day,-14),endExclusive=clock.day;
+   const calendars=prepared?.short??Object.fromEntries(await Promise.all(mics.map(async mic=>{
+    const calendar=await fetchMkdCalendarSessions({baseUrl:process.env.MKD_API_URL,mic,start,endExclusive});
+    return [mic,calendar.days];
+   })));
+   const sessionValidation=validateMkdScanFreshness(scan,calendars);
+   const result=await persistMkdScan(client,{businessDay:clock.day,scan,expectedCount,sessionValidation,schedulePaper:mkdPaperEnabled});
+   process.stdout.write(fmt()+' MKD_READ_ONLY_SCAN '+clock.day+' '+result.status+' ('+result.rows+'/'+result.expected+')\n');
+   if(result.status!=='SUCCESS')return;
+  }
+  if(mkdPaperEnabled){
    if(!mkdReadOnly)throw Error('MKD_PAPER_REQUIRES_MKD_READ_ONLY_MODE');
    if(!paperOnlyMode||brokerEnabled)throw Error('MKD_PAPER_REQUIRES_EXPLICIT_PAPER_ONLY_AND_NO_BROKER');
    await pause(4000);
@@ -153,6 +165,7 @@ async function executeMkdScan(clock){
    const paperScan=await scanMkdUniverse({instruments,baseUrl:process.env.MKD_API_URL,
     asOf,start,end,now:now.getTime(),dataMode:'paper',includeBars:true,concurrency:4,
     expectedSessionsByMic});
+   if(parisClock().day!==clock.day)throw Error('MKD_DATE_CHANGED');
    const paperResult=await executeMkdPaperCycle(client,{businessDay:clock.day,scan:paperScan,firstOpenByMic,
     enabled:mkdPaperEnabled,paperOnly:paperOnlyMode,brokerEnabled,expectedCount:instruments.length});
    process.stdout.write(fmt()+' MKD_PAPER_CYCLE '+clock.day+' '+paperResult.status+
