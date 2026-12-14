@@ -12,11 +12,11 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
   first_available_at:string|null;observed_at:string|null}[];
  events:{side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
   data_mode:string;certified:boolean;provider:string;revision:number;published_at:string;
-  first_available_at:string;observed_at:string;warning:string|null}[]};
+  first_available_at:string;observed_at:string;created_at:string;warning:string|null}[]};
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
 type ScanSummary={persisted?:boolean;finishedAt?:string;businessDay?:string;unavailable?:string;checkedInstruments?:number;mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
-type WindowStats={weeks:number;warmupWeeks:number;available:boolean;returnPct:number;benchmarkPct:number|null;annualizedPct:number|null;
+type WindowStats={weeks:number;warmupWeeks:number;available:boolean;returnPct:number;grossReturnPct:number;costDragPct:number;benchmarkPct:number|null;annualizedPct:number|null;
  maxDrawdownPct:number;sharpe:number|null;sortino:number|null;profitFactor:number|null;executions:number;winRatePct:number|null;
  averageHoldingWeeks:number|null;exposurePct:number;turnoverPct:number;fees:number;slippage:number};
 const displayMetric=(v:number|null)=>v==null?'—':v.toLocaleString('fr-FR',{maximumFractionDigits:2});
@@ -176,9 +176,11 @@ export default function Home(){
    {!data.mkdPaperCycle.certified&&data.mkdPaperCycle.status==='SUCCESS'&&<p>Résultats simulés avec données non certifiées; ils ne sont pas mélangés à un backtest certifié.</p>}
    {Array.isArray(data.mkdPaperCycle.details?.reasons)&&<p>Blocages : {(data.mkdPaperCycle.details.reasons as string[]).join(' · ')}</p>}
    {Array.isArray(data.mkdPaperCycle.details.pending)&&data.mkdPaperCycle.details.pending.map(p=>
-    <p key={p.symbol}><strong>{p.symbol} · intention en attente</strong> · {p.mic} · séance du {p.session} · {p.quantity} titre(s) réservés · stop {euro(p.stop)}. Aucune exécution confirmée. Le cours d’ouverture, la provenance et le risque restent à vérifier.</p>)}
+    <p key={p.symbol}><strong>{p.symbol} · intention en attente</strong> · {p.mic} · séance du {p.session} · {p.quantity} titre(s) réservés · stop {euro(p.stop)}. Aucune exécution confirmée. Le cours d’ouverture, la provenance et le risque restent à vérifier. La simulation utilise l’ouverture de la séance terminée après publication. Aucun constat en temps réel.</p>)}
+   {Array.isArray(data.mkdPaperCycle.details.intents)&&data.mkdPaperCycle.details.intents.filter(p=>p.status!=='PENDING').map(p=>
+    <p key={p.symbol+'-'+p.session}><strong>{p.symbol} · {p.status==='EXECUTED'?'exécution simulée différée':p.status==='CANCELLED'?'intention annulée':p.status==='EXPIRED'?'intention expirée':'intention invalidée'}</strong> · séance du {p.session} · {p.reason??('ordre '+p.orderId)}</p>)}
    {data.mkdPaperCycle.marks.length>0&&<small>Marquage : {data.mkdPaperCycle.marks.map(x=>`${x.symbol} ${x.quality_status} (${x.session_day}, ${x.provider??'provider absent'}, rev. ${x.revision??'absente'}, publié ${x.published_at??'absent'}, observé ${x.observed_at??'absent'})`).join(' · ')}</small>}
-   {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, fill ${x.fill_day}, ${x.provider} rev. ${x.revision}, observé ${x.observed_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
+   {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, séance de référence ${x.fill_day}, ${x.provider} rev. ${x.revision}, publié ${x.published_at}, disponible ${x.first_available_at}, observé ${x.observed_at}, enregistré ${x.created_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
   </div>}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
   {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection Weinstein des entrées confirmées en phase 2 et suivi des bases de fin de phase 1; une base n’est pas un signal d’achat. Les ordres PAPER sont produits uniquement par le cycle automatique après validation des contrôles d’identité, provenance, séance, fraîcheur et risque. Aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
@@ -321,10 +323,10 @@ export default function Home(){
       </div>
       {portfolioBacktest.windows&&<>
        <h3>Résultats sur les dernières semaines complètes</h3>
-       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. Les semaines de préparation précèdent la première entrée possible et restent en liquidités. EXSA.DE est comparé en prix. Les coûts figurent déjà dans le rendement net.</p>
-       <div className="table"><table><thead><tr>{['Semaines','Net %','EXSA %','Annualisé %','Recul %','Sharpe','Sortino','Facteur de profit','Exécutions','Gagnants %','Détention (sem.)','Exposition %','Rotation %','Frais','Glissement'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. Les semaines de préparation précèdent la première entrée possible et restent en liquidités. EXSA.DE est comparé en prix. Le brut conserve les mêmes quantités et réintègre les frais et le glissement de la période. L’écart est exprimé en points de rendement. Les simulations EUR ne comportent aucune conversion de devise.</p>
+       <div className="table"><table><thead><tr>{['Semaines','Brut %','Net %','Coûts (pts)','EXSA %','Annualisé %','Recul %','Sharpe','Sortino','Facteur de profit','Exécutions','Gagnants %','Détention (sem.)','Exposition %','Rotation %','Frais','Glissement'].map(h=><th key={h}>{h}</th>)}</tr></thead>
        <tbody>{portfolioBacktest.windows.map(w=><tr key={w.weeks}><td>{w.weeks}{w.warmupWeeks>0&&<small>dont {w.warmupWeeks} de préparation</small>}</td>
-       {w.available?<>{[w.returnPct,w.benchmarkPct,w.annualizedPct,w.maxDrawdownPct,w.sharpe,w.sortino,w.profitFactor,w.executions,w.winRatePct,w.averageHoldingWeeks,w.exposurePct,w.turnoverPct].map((v,i)=><td key={i}>{displayMetric(v)}</td>)}<td>{euro(w.fees)}</td><td>{euro(w.slippage)}</td></>:<td colSpan={14}>Historique incomplet</td>}</tr>)}</tbody></table></div>
+       {w.available?<>{[w.grossReturnPct,w.returnPct,w.costDragPct,w.benchmarkPct,w.annualizedPct,w.maxDrawdownPct,w.sharpe,w.sortino,w.profitFactor,w.executions,w.winRatePct,w.averageHoldingWeeks,w.exposurePct,w.turnoverPct].map((v,i)=><td key={i}>{displayMetric(v)}</td>)}<td>{euro(w.fees)}</td><td>{euro(w.slippage)}</td></>:<td colSpan={16}>Historique incomplet</td>}</tr>)}</tbody></table></div>
        <small>Sharpe et Sortino annualisés à taux nul. Exposition moyenne en fin de semaine. Rotation cumulée des achats et ventes sur encours moyen. Les tirets signalent une mesure indisponible ou non définie.</small>
       </>}
       <h3>Comparaison de trois périodes chronologiques</h3>

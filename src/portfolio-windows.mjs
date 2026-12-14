@@ -28,7 +28,13 @@ export function portfolioWindows({equityCurve,orders,trades,benchmarkDaily}){
   const closed=trades.filter(t=>t.exitWeek>from&&t.exitWeek<=to);
   const gains=sum(closed.map(t=>Math.max(0,t.pnl)));
   const losses=sum(closed.map(t=>Math.max(0,-t.pnl)));
-  const ratio=series.at(-1).equity/series[0].equity;
+  const startEquity=series[0].equity;
+  const ratio=series.at(-1).equity/startEquity;
+  // Attribute costs of these exact executions, without re-sizing positions
+  // or adding back any fees incurred before the window opened.
+  const fees=sum(fills.map(o=>o.fee)),slippage=sum(fills.map(o=>o.slippage));
+  const costDragPct=100*(fees+slippage)/startEquity;
+  const grossReturnPct=100*(ratio-1)+costDragPct;
   return {weeks,available:true,from,to,warmupWeeks:rows.filter(x=>x.warmup).length,returnPct:100*(ratio-1),
    annualizedPct:weeks>=52?100*(ratio**(52/weeks)-1):null,
    benchmarkPct:series.every(x=>benchmark.has(x.week))?100*(benchmark.get(to)/benchmark.get(from)-1):null,
@@ -39,6 +45,6 @@ export function portfolioWindows({equityCurve,orders,trades,benchmarkDaily}){
    exposurePct:100*mean(rows.map(x=>1-x.cash/x.equity)),
    averageHoldingWeeks:mean(closed.map(t=>t.holdingWeeks)),
    turnoverPct:100*sum(fills.map(o=>o.notional))/mean(rows.map(x=>x.equity)),
-   fees:sum(fills.map(o=>o.fee)),slippage:sum(fills.map(o=>o.slippage))};
+   fees,slippage,costDragPct,grossReturnPct};
  });
 }
