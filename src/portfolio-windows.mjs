@@ -29,7 +29,7 @@ export function portfolioWindows({equityCurve,orders,trades,benchmarkDaily}){
   const gains=sum(closed.map(t=>Math.max(0,t.pnl)));
   const losses=sum(closed.map(t=>Math.max(0,-t.pnl)));
   const ratio=series.at(-1).equity/series[0].equity;
-  return {weeks,available:true,from,to,returnPct:100*(ratio-1),
+  return {weeks,available:true,from,to,warmupWeeks:rows.filter(x=>x.warmup).length,returnPct:100*(ratio-1),
    annualizedPct:weeks>=52?100*(ratio**(52/weeks)-1):null,
    benchmarkPct:series.every(x=>benchmark.has(x.week))?100*(benchmark.get(to)/benchmark.get(from)-1):null,
    maxDrawdownPct:100*drawdown,sharpe:sigma?Math.sqrt(52)*avg/sigma:null,

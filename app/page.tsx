@@ -16,7 +16,7 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
 type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
-type WindowStats={weeks:number;available:boolean;returnPct:number;benchmarkPct:number|null;annualizedPct:number|null;
+type WindowStats={weeks:number;warmupWeeks:number;available:boolean;returnPct:number;benchmarkPct:number|null;annualizedPct:number|null;
  maxDrawdownPct:number;sharpe:number|null;sortino:number|null;profitFactor:number|null;executions:number;winRatePct:number|null;
  averageHoldingWeeks:number|null;exposurePct:number;turnoverPct:number;fees:number;slippage:number};
 const displayMetric=(v:number|null)=>v==null?'—':v.toLocaleString('fr-FR',{maximumFractionDigits:2});
@@ -312,9 +312,9 @@ export default function Home(){
       </div>
       {portfolioBacktest.windows&&<>
        <h3>Résultats sur les dernières semaines complètes</h3>
-       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. EXSA.DE est comparé en prix. Les coûts figurent déjà dans le rendement net.</p>
+       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. Les semaines de préparation précèdent la première entrée possible et restent en liquidités. EXSA.DE est comparé en prix. Les coûts figurent déjà dans le rendement net.</p>
        <div className="table"><table><thead><tr>{['Semaines','Net %','EXSA %','Annualisé %','Recul %','Sharpe','Sortino','Facteur de profit','Exécutions','Gagnants %','Détention (sem.)','Exposition %','Rotation %','Frais','Glissement'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-       <tbody>{portfolioBacktest.windows.map(w=><tr key={w.weeks}><td>{w.weeks}</td>
+       <tbody>{portfolioBacktest.windows.map(w=><tr key={w.weeks}><td>{w.weeks}{w.warmupWeeks>0&&<small>dont {w.warmupWeeks} de préparation</small>}</td>
        {w.available?<>{[w.returnPct,w.benchmarkPct,w.annualizedPct,w.maxDrawdownPct,w.sharpe,w.sortino,w.profitFactor,w.executions,w.winRatePct,w.averageHoldingWeeks,w.exposurePct,w.turnoverPct].map((v,i)=><td key={i}>{displayMetric(v)}</td>)}<td>{euro(w.fees)}</td><td>{euro(w.slippage)}</td></>:<td colSpan={14}>Historique incomplet</td>}</tr>)}</tbody></table></div>
        <small>Sharpe et Sortino annualisés à taux nul. Exposition moyenne en fin de semaine. Rotation cumulée des achats et ventes sur encours moyen. Les tirets signalent une mesure indisponible ou non définie.</small>
       </>}

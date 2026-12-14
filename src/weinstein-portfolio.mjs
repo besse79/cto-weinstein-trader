@@ -54,6 +54,9 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
   assets.push({symbol:asset.symbol,weeks,map,signals});
  }
  const calendar=[...new Set(assets.flatMap(a=>a.weeks.map(w=>w.week)))].sort();
+ // A strategy decision needs 40 prior weeks, then a completed signal
+ // and the following opening. Keep this warm-up visible in trailing reports.
+ const firstEligibleWeek=assets.map(asset=>asset.weeks[41]?.week).filter(Boolean).sort()[0];
  const positions=new Map(),trades=[],equityCurve=[],orders=[];
  let cash=initialCash,peak=initialCash,maxDrawdownPct=0;
  for(const week of calendar){
@@ -125,7 +128,7 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
   const equity=round(cash+unrealized);
   peak=Math.max(peak,equity);
   maxDrawdownPct=Math.max(maxDrawdownPct,peak>0?(1-equity/peak)*100:0);
-  equityCurve.push({week,cash:round(cash),equity,openPositions:positions.size});
+  equityCurve.push({week,warmup:!firstEligibleWeek||week<firstEligibleWeek,cash:round(cash),equity,openPositions:positions.size});
   if(cash<-0.00001||positions.size>maxPositions)throw Error('Portfolio invariant violated');
  }
  const finalEquity=equityCurve.at(-1)?.equity??initialCash;

@@ -106,6 +106,8 @@ test('trailing horizons reconcile execution costs against one continuous account
  assert.deepEqual(r.windows.map(x=>x.weeks),[4,13,26,52,104]);
  const full=r.windows.at(-1);
  assert.equal(full.available,true);
+ assert.equal(full.warmupWeeks,35);
+ assert.equal(r.windows[0].warmupWeeks,0);
  assert.equal(full.executions,r.orders.length);
  assert.equal(full.closed,r.tradeCount);
  assert.equal(full.fees,r.orders.length*.5);
