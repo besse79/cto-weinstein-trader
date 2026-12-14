@@ -119,3 +119,16 @@ test('trailing horizons reconcile execution costs against one continuous account
  assert.equal(short.windows.at(-1).available,false);
  assert.equal(short.windows[0].benchmarkPct,null);
 });
+
+test('gross attribution includes each execution once and excludes costs before the window',async()=>{
+ const {portfolioWindows}=await import('../src/portfolio-windows.mjs');
+ const equityCurve=[0,1,2,3,4].map(i=>({week:'2026-01-'+String(1+7*i).padStart(2,'0'),equity:500-i,cash:400}));
+ const orders=[0,1,4].map(i=>({week:equityCurve[i].week,fee:i===0?10:.5,slippage:.25,notional:100}));
+ const [w]=portfolioWindows({equityCurve,orders,trades:[],benchmarkDaily:[]});
+ assert.equal(w.executions,2);
+ assert.equal(w.fees,1);
+ assert.equal(w.slippage,.5);
+ assert.equal(w.costDragPct,.3);
+ assert.ok(Math.abs(w.grossReturnPct+.5)<1e-10);
+ assert.ok(Math.abs(w.returnPct+.8)<1e-10);
+});
