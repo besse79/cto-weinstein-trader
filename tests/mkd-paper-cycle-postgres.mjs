@@ -2,7 +2,7 @@ import {weeklyOpen} from '../src/weekly-open.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
-import {executeMkdPaperCycle} from '../src/mkd-paper-cycle.mjs';
+import {executeMkdPaperCycle as runCycle} from '../src/mkd-paper-cycle.mjs';
 import {scanWeinstein} from '../src/weinstein.mjs';
 
 const connectionString=process.env.WEINSTEIN_TEST_DATABASE_URL;
@@ -17,6 +17,30 @@ async function scopedClient(schemaName=schema){
  const client=await pool.connect();
  await client.query(`SET search_path TO ${schemaName}`);
  return client;
+}
+// Pin the caller clock only inside this isolated fixture. The engine rejects
+// a run whose Paris date differs from its business day.
+async function executeMkdPaperCycle(client,options){
+ const saved=Date.now;
+ Date.now=()=>Date.parse(options.scan.asOf);
+ try{return await runCycle(client,options)}finally{Date.now=saved}
+}
+
+async function settleFixture(db,options){
+ const calendar={XPAR:{day:'2026-11-16',openAt:'2026-11-16T08:00:00Z',signalDay:'2026-11-13'}};
+ const staged=options.scan.dataMode==='MKD_STAGED_PAPER';
+ const pre=await executeMkdPaperCycle(db,{...options,firstOpenByMic:calendar,
+  scan:scan({asOf:'2026-11-16T07:00:00Z',dataMode:options.scan.dataMode,completeStaged:staged,
+    bars:staged?stagedHistory().slice(0,-1):[bar('2026-11-13')]})});
+ assert.equal(pre.intents[0].status,'PENDING');
+ const simulatedDb={query:async(sql,params)=>{
+  const result=await db.query(sql,params);
+  if(sql.includes("details->'pending'")&&result.rows[0])
+   result.rows[0].finished_at=new Date('2026-11-16T07:15:00Z');
+  return result;
+ }};
+ return executeMkdPaperCycle(simulatedDb,{...options,businessDay:'2026-11-17',firstOpenByMic:calendar,
+  scan:{...options.scan,asOf:'2026-11-17T15:00:00Z'}});
 }
 const dayStamp=day=>`${day}T20:00:00.000Z`;
 const dayMs=86400000;
@@ -75,7 +99,7 @@ try{
  // A staged observation with the currently unavailable provider/revision/
  // publication fields is recorded as blocked and creates no ledger entry.
  const blocked=await executeMkdPaperCycle(client,{businessDay:'2026-11-16',
-  scan:scan({dataMode:'MKD_STAGED_PAPER',paperEligible:false,
+  scan:scan({asOf:'2026-11-16T15:00:00Z',dataMode:'MKD_STAGED_PAPER',paperEligible:false,
    bars:[{...bar('2026-11-16'),qualityStatus:'staged_unverified',provider:null,revision:null,
     publishedAt:null,firstAvailableAt:null,paperEligible:false}]}),...flags});
  assert.equal(blocked.status,'BLOCKED');
@@ -84,11 +108,16 @@ try{
  await client.query("DELETE FROM mkd_paper_cycle_runs WHERE business_day='2026-11-16'");
 
  // Frozen, qualified weekly signal -> first post-signal session open BUY + EOD mark.
- const monday=await executeMkdPaperCycle(client,{businessDay:'2026-11-16',
+ const monday=await settleFixture(client,{businessDay:'2026-11-16',
   scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
  assert.equal(monday.status,'SUCCESS');assert.equal(monday.orderCount,1);
  assert.equal(monday.buys[0].fillDay,'2026-11-16');assert.equal(monday.buys[0].signalDay,'2026-11-13');
- assert.equal(monday.positions,1);assert.ok(Math.abs(monday.cash-(500-.5-monday.buys[0].qty*100))<1e-6);assert.equal(monday.equity,499.5);
+ assert.equal(monday.positions,1);assert.ok(Math.abs(monday.cash-(500-.5-monday.buys[0].qty*100.1))<1e-6);
+ assert.equal(monday.buys[0].price,100.1);
+ assert.ok(Math.abs(monday.equity-(499.5-.1*monday.buys[0].qty))<1e-6);
+ assert.equal(monday.intents[0].status,'EXECUTED');
+ assert.ok(monday.buys[0].plannedLoss<=5);
+ assert.equal(monday.buys[0].recordedBusinessDay,'2026-11-17');
  assert.ok(monday.cash<=500);
  const afterBuy=await client.query(`SELECT side,qty::float8 AS qty,price::float8 AS price,fee::float8 AS fee,mode
   FROM orders WHERE instrument_id=$1 ORDER BY id`,[instrumentId]);
@@ -96,11 +125,11 @@ try{
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM mkd_paper_position_marks')).rows[0].count),1);
 
  // Retry is idempotent; next completed daily candle touches the stop and sells.
- const duplicate=await executeMkdPaperCycle(client,{businessDay:'2026-11-16',
-  scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
+ const duplicate=await executeMkdPaperCycle(client,{businessDay:'2026-11-17',
+  scan:scan({asOf:'2026-11-17T15:00:00Z',bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
  assert.equal(duplicate.status,'SKIPPED_ALREADY_COMPLETE');
- const tuesday=await executeMkdPaperCycle(client,{businessDay:'2026-11-17',
-  scan:scan({asOf:'2026-11-17T23:00:00.000Z',bars:[
+ const tuesday=await executeMkdPaperCycle(client,{businessDay:'2026-11-18',
+  scan:scan({asOf:'2026-11-18T15:00:00.000Z',bars:[
    bar('2026-11-16',{open:100,high:101,low:99,close:100}),
    bar('2026-11-17',{open:97,high:98,low:95,close:96})
   ]}),...flags});
@@ -112,7 +141,7 @@ try{
  assert.equal(orders.rows[0].qty,orders.rows[1].qty);assert.deepEqual(orders.rows.map(x=>x.side),['BUY','SELL']);
  assert.ok(orders.rows.every(x=>x.mode==='PAPER'));
  const cashes=(await client.query('SELECT cash_eur::float8 AS cash FROM mkd_paper_valuation_runs ORDER BY business_day')).rows;
- assert.deepEqual(cashes.map(x=>x.cash),[monday.cash,tuesday.cash]);
+ assert.deepEqual(cashes.map(x=>x.cash),[500,monday.cash,tuesday.cash]);
  assert.ok(cashes.every(x=>x.cash>=0&&x.cash<=500));
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
  client.release(); client=null;
@@ -126,7 +155,7 @@ try{
  await stagedClient.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
  await stagedClient.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
  await stagedClient.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
- const stagedBuy=await executeMkdPaperCycle(stagedClient,{businessDay:'2026-11-16',
+ const stagedBuy=await settleFixture(stagedClient,{businessDay:'2026-11-16',
   scan:scan({asOf:'2026-11-18T23:00:00.000Z',dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
    bars:stagedHistory()}),...flags});
  assert.equal(stagedBuy.status,'SUCCESS');assert.equal(stagedBuy.orderCount,1);
@@ -138,7 +167,7 @@ try{
  assert.deepEqual(stagedEvents.rows,[{quality_status:'staged_unverified',data_mode:'MKD_STAGED_PAPER',
   certified:false,provider:'yahoo',revision:1}]);
  const persistedReport=await stagedClient.query(`SELECT details->'paperCandidates' AS candidates
-  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-16'`);
+  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-17'`);
  assert.equal(persistedReport.rows[0].candidates[0].symbol,'FIX.PA');
  assert.equal(persistedReport.rows[0].candidates[0].executionStatus,'BUY_EXECUTED');
  stagedClient.release();stagedClient=null;
@@ -171,6 +200,34 @@ try{
   Date.now=()=>Date.parse('2026-11-17T15:15:00Z');
   const opts={businessDay:'2026-11-17',firstOpenByMic,
     scan:scan({...options,asOf:'2026-11-17T15:00:00Z',bars:stagedHistory()}),...flags};
+  // Roll back each alternate history in the isolated schema, keeping the
+  // single original commitment for the final successful settlement.
+  for(const [patch,expected] of [
+   [{quantity:100},'CANCELLED'],[{iid:'other'},'INVALIDATED'],[{stop:80},'INVALIDATED']
+  ]){
+   const variant={query:async(sql,params)=>{
+    if(sql==='COMMIT')return pend.query('ROLLBACK');
+    const res=await simulatedDb.query(sql,params);
+    if(sql.includes("details->'pending'"))Object.assign(res.rows[0].pending[0],patch);
+    return res;
+   }};
+   const rejected=await executeMkdPaperCycle(variant,opts);
+   assert.equal(rejected.orderCount,0);
+   assert.equal(rejected.intents[0].status,expected);
+  }
+  const rollbackDb={query:(sql,params)=>sql==='COMMIT'?pend.query('ROLLBACK'):simulatedDb.query(sql,params)};
+  const expired=await executeMkdPaperCycle(rollbackDb,{...opts,businessDay:'2026-11-18',
+   scan:{...opts.scan,asOf:'2026-11-18T15:00:00Z'}});
+  assert.equal(expired.intents[0].status,'EXPIRED');
+  assert.equal(expired.orderCount,0);
+  const lateClose=stagedHistory();
+  Object.assign(lateClose.at(-1),{high:151,close:150});
+  const alternative=await executeMkdPaperCycle(rollbackDb,{...opts,
+   scan:scan({...options,bars:lateClose,asOf:opts.scan.asOf})});
+  assert.equal(alternative.buys[0].qty,pending.intents[0].quantity);
+  assert.equal(alternative.buys[0].price,100.1);
+  assert.equal((await pend.query('SELECT COUNT(*)::integer AS n FROM orders')).rows[0].n,0);
+  console.log('PASS cancellation, expiration, identity and independence from the closing mark');
   const fill=await executeMkdPaperCycle(simulatedDb,opts);
   assert.equal(fill.orderCount,1);
   assert.equal(fill.buys[0].fillDay,'2026-11-16');
@@ -205,7 +262,7 @@ try{
   await stopped.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
   await stopped.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
   await stopped.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
-  const result=await executeMkdPaperCycle(stopped,{businessDay:'2026-11-16',
+  const result=await settleFixture(stopped,{businessDay:'2026-11-16',
     scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:95,close:99})]}),...flags});
   assert.equal(result.orderCount,2);
   assert.equal(result.positions,0);
@@ -222,8 +279,8 @@ try{
  // Missing the first post-signal open is a no-fill; the historical Monday open
  // cannot be silently applied to a Tuesday cycle.
  noFillClient=await scopedClient();
- const noFill=await executeMkdPaperCycle(noFillClient,{businessDay:'2026-11-18',
-  scan:scan({asOf:'2026-11-18T23:00:00.000Z',bars:[bar('2026-11-16',{open:80,high:81,low:79,close:80}),
+ const noFill=await executeMkdPaperCycle(noFillClient,{businessDay:'2026-11-19',
+  scan:scan({asOf:'2026-11-19T15:00:00.000Z',bars:[bar('2026-11-16',{open:80,high:81,low:79,close:80}),
    bar('2026-11-17',{open:80,high:81,low:79,close:80}),bar('2026-11-18',{open:80,high:81,low:79,close:80})],
    resultOverrides:{dataFresh:false,supportCandidate:77}}),...flags});
  assert.equal(noFill.status,'SUCCESS');assert.equal(noFill.orderCount,0);
@@ -233,7 +290,7 @@ try{
  assert.equal(Number((await noFillClient.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
  const diagnosticReport=await noFillClient.query(`SELECT details->'noFillReasons' AS reasons,
   details->'paperCandidates'->0->>'executionReason' AS candidate_reason
-  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-18'`);
+  FROM mkd_paper_cycle_runs WHERE business_day='2026-11-19'`);
  assert.deepEqual(diagnosticReport.rows[0].reasons[0].reasons,['DATA_NOT_FRESH']);
  assert.match(diagnosticReport.rows[0].candidate_reason,/DATA_NOT_FRESH/);
  noFillClient.release(); noFillClient=null;

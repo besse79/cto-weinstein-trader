@@ -1,5 +1,5 @@
-import {PAPER_EXIT_SLIPPAGE} from './paper-execution.mjs';
-import {fractionsEnabled,sizePaperPosition} from './paper-risk.mjs';
+import {sizeOpening} from './paper-opening.mjs';
+import {fractionsEnabled} from './paper-risk.mjs';
 
 const parseDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
  Number.isFinite(Date.parse(day+'T12:00:00Z'))&&
@@ -28,7 +28,7 @@ export const PAPER_ENTRY_EXCLUSIONS=Object.freeze({
  */
 export function screenPaperCandidates(scanner,dashboard,{
  asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE,
- useMicCalendar=false,expectedBenchmarkDay=null
+ useMicCalendar=false,expectedBenchmarkDay=null,openingReferences=new Map()
 }={}){
  if(!parseDay(asOf)||!Array.isArray(scanner?.results)||
   !Number.isFinite(dashboard?.cash)||dashboard.cash<0||!Number.isFinite(dashboard?.equity)||dashboard.equity<=0||
@@ -87,8 +87,8 @@ export function screenPaperCandidates(scanner,dashboard,{
   const price=Number.isFinite(last?.close)?last.close:NaN;
   if(!Number.isFinite(price)||price<=0)reasons.push('INVALID_QUOTE_PRICE');
   const stop=Number(x.supportCandidate);
-  const allocation=reasons.length===0?sizePaperPosition({exitSlippage:PAPER_EXIT_SLIPPAGE,fractional:fractionsEnabled(),
-   cash:available,entry:price,stop,fee,riskFraction:0.01,maxAllocationFraction:0.25
+  const allocation=reasons.length===0?sizeOpening({fractional:fractionsEnabled(),
+   cash:available,reference:openingReferences.get(x.symbol)??price,stop,fee
   }):null;
   if(allocation&&!allocation.eligible)reasons.push(allocation.reason);
   return {id:x.id,symbol:x.symbol,name:x.name,currency:'EUR',
