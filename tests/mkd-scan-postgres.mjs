@@ -72,8 +72,8 @@ try{
   assert.equal(failure.status,'FAILED');
   const recovered=await persistMkdScan(client,{businessDay:retryDay,scan,expectedCount:2});
   assert.equal(recovered.status,'SUCCESS');
-  const retryState=await client.query(`SELECT status,attempt_count,scanned_count FROM mkd_scanner_runs WHERE business_day=$1`,[retryDay]);
-  assert.deepEqual(retryState.rows[0],{status:'SUCCESS',attempt_count:2,scanned_count:2});
+  const retryState=await client.query(`SELECT status,attempt_count,expected_count,scanned_count FROM mkd_scanner_runs WHERE business_day=$1`,[retryDay]);
+  assert.deepEqual(retryState.rows[0],{status:'SUCCESS',attempt_count:2,expected_count:2,scanned_count:2});
  }finally{client.release();}
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[day]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[retryDay]);

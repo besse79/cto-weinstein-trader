@@ -1,4 +1,5 @@
-import {sizePaperPosition} from './paper-risk.mjs';
+import {PAPER_EXIT_SLIPPAGE} from './paper-execution.mjs';
+import {fractionsEnabled,sizePaperPosition} from './paper-risk.mjs';
 
 const parseDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
  Number.isFinite(Date.parse(day+'T12:00:00Z'))&&
@@ -23,7 +24,7 @@ export const PAPER_ENTRY_EXCLUSIONS=Object.freeze({
 /**
  * Safe, explainable, read-only screening of CURRENT-week paper candidates.
  * Current month's/previous historical signals must not turn into new orders.
- * No price extrapolation, fractional share, automatic order, FX inference.
+ * No price extrapolation, automatic order or FX inference. Fractions require explicit opt-in.
  */
 export function screenPaperCandidates(scanner,dashboard,{
  asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE,
@@ -86,7 +87,7 @@ export function screenPaperCandidates(scanner,dashboard,{
   const price=Number.isFinite(last?.close)?last.close:NaN;
   if(!Number.isFinite(price)||price<=0)reasons.push('INVALID_QUOTE_PRICE');
   const stop=Number(x.supportCandidate);
-  const allocation=reasons.length===0?sizePaperPosition({
+  const allocation=reasons.length===0?sizePaperPosition({exitSlippage:PAPER_EXIT_SLIPPAGE,fractional:fractionsEnabled(),
    cash:available,entry:price,stop,fee,riskFraction:0.01,maxAllocationFraction:0.25
   }):null;
   if(allocation&&!allocation.eligible)reasons.push(allocation.reason);
