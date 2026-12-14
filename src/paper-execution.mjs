@@ -1,3 +1,4 @@
+export const PAPER_EXIT_SLIPPAGE = 0.001;
 /**
  * Deterministic daily-bar paper stop simulation. These are NOT broker fills.
  * An existing stop is evaluated before the day's high can raise it.
@@ -7,7 +8,7 @@ const finitePositive = n => typeof n === 'number' && Number.isFinite(n) && n > 0
 
 export function evaluatePaperBar({
   entry, initialStop, currentStop, peakPrice,
-  bar, slippageFraction = 0.001, trailFraction = 0.08,
+  bar, slippageFraction = PAPER_EXIT_SLIPPAGE, trailFraction = 0.08,
   estimatedRoundTripCostsPerShare = 0
 }) {
   if (![entry, initialStop, currentStop, peakPrice].every(finitePositive) ||

@@ -57,7 +57,7 @@ function scan({asOf='2026-11-16T23:00:00.000Z',bars=[bar('2026-11-16')],paperEli
    provider:staged&&!completeStaged?null:'yahoo',qualityStatus:staged?'staged_unverified':'valid',dataQualified:!staged,
    dataFresh:true,sessionCoverageComplete:true,paperDataTraceable:!staged||completeStaged,paperEligible:!staged||completeStaged,
    eligible:!staged||completeStaged,signal:'PHASE2_BREAKOUT',asOf:'2026-11-13',last:{day:bars.at(-1)?.day,close:bars.at(-1)?.close},
-   supportCandidate:96,relativeStrength:6,volumeRatio:2,bars:normalized,
+   supportCandidate:96.5,relativeStrength:6,volumeRatio:2,bars:normalized,
    weeks:completeStaged?scanWeinstein(bars,{asOf:String(asOf).slice(0,10)}).weeks:undefined,
    paperWarning:staged?'STAGED_DATA_UNVERIFIED_PAPER_SIMULATION_ONLY':null,...resultOverrides}]
  };
@@ -88,11 +88,11 @@ try{
   scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
  assert.equal(monday.status,'SUCCESS');assert.equal(monday.orderCount,1);
  assert.equal(monday.buys[0].fillDay,'2026-11-16');assert.equal(monday.buys[0].signalDay,'2026-11-13');
- assert.equal(monday.positions,1);assert.equal(monday.cash,399.5);assert.equal(monday.equity,499.5);
+ assert.equal(monday.positions,1);assert.ok(Math.abs(monday.cash-(500-.5-monday.buys[0].qty*100))<1e-6);assert.equal(monday.equity,499.5);
  assert.ok(monday.cash<=500);
  const afterBuy=await client.query(`SELECT side,qty::float8 AS qty,price::float8 AS price,fee::float8 AS fee,mode
   FROM orders WHERE instrument_id=$1 ORDER BY id`,[instrumentId]);
- assert.equal(afterBuy.rows.length,1);assert.equal(afterBuy.rows[0].side,'BUY');assert.equal(afterBuy.rows[0].mode,'PAPER');
+ assert.equal(afterBuy.rows[0].qty,monday.buys[0].qty);assert.equal(!Number.isInteger(afterBuy.rows[0].qty),process.env.TF_PAPER_FRACTIONS==='1');assert.equal(afterBuy.rows.length,1);assert.equal(afterBuy.rows[0].side,'BUY');assert.equal(afterBuy.rows[0].mode,'PAPER');
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM mkd_paper_position_marks')).rows[0].count),1);
 
  // Retry is idempotent; next completed daily candle touches the stop and sells.
@@ -109,10 +109,10 @@ try{
  assert.ok(tuesday.cash>=0&&tuesday.cash<=500);
  const orders=await client.query(`SELECT side,qty::float8 AS qty,price::float8 AS price,fee::float8 AS fee,mode
   FROM orders WHERE instrument_id=$1 ORDER BY id`,[instrumentId]);
- assert.deepEqual(orders.rows.map(x=>x.side),['BUY','SELL']);
+ assert.equal(orders.rows[0].qty,orders.rows[1].qty);assert.deepEqual(orders.rows.map(x=>x.side),['BUY','SELL']);
  assert.ok(orders.rows.every(x=>x.mode==='PAPER'));
  const cashes=(await client.query('SELECT cash_eur::float8 AS cash FROM mkd_paper_valuation_runs ORDER BY business_day')).rows;
- assert.deepEqual(cashes.map(x=>x.cash),[399.5,tuesday.cash]);
+ assert.deepEqual(cashes.map(x=>x.cash),[monday.cash,tuesday.cash]);
  assert.ok(cashes.every(x=>x.cash>=0&&x.cash<=500));
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM orders')).rows[0].count),2);
  client.release(); client=null;
@@ -130,7 +130,7 @@ try{
   scan:scan({asOf:'2026-11-18T23:00:00.000Z',dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
    bars:stagedHistory()}),...flags});
  assert.equal(stagedBuy.status,'SUCCESS');assert.equal(stagedBuy.orderCount,1);
- assert.equal(stagedBuy.positions,1);assert.equal(stagedBuy.cash,399.5);
+ assert.equal(stagedBuy.positions,1);assert.equal(stagedBuy.cash,monday.cash);
  assert.equal(stagedBuy.certified,false);
  const stagedOrders=await stagedClient.query(`SELECT side,mode FROM orders ORDER BY id`);
  assert.deepEqual(stagedOrders.rows,[{side:'BUY',mode:'PAPER'}]);
@@ -196,6 +196,28 @@ try{
   console.log('PASS isolated pre-open commitment, next publication, one fill, no replay');
  }finally{
   Date.now=originalClock;pend.release();await admin.query(`DROP SCHEMA ${pendSchema} CASCADE`);
+ }
+ // A completed opening-session bar must already protect the new position.
+ const stoppedSchema=schema+'_stopped';
+ await admin.query(`CREATE SCHEMA ${stoppedSchema}`);
+ const stopped=await scopedClient(stoppedSchema);
+ try{
+  await stopped.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
+  await stopped.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+  await stopped.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
+  const result=await executeMkdPaperCycle(stopped,{businessDay:'2026-11-16',
+    scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:95,close:99})]}),...flags});
+  assert.equal(result.orderCount,2);
+  assert.equal(result.positions,0);
+  assert.equal(result.exits[0].reason,'STOP_TOUCHED');
+  assert.equal(result.exits[0].fill,96.4035);
+  assert.equal(result.equity,result.cash);
+  assert.ok(result.cash>=495 && result.cash<500);
+  assert.equal((await stopped.query('SELECT * FROM risk_stops')).rowCount,0);
+  assert.equal((await stopped.query('SELECT * FROM mkd_paper_trade_events')).rowCount,2);
+  console.log('PASS entry-day stop, exit slippage, cash reconciliation');
+ }finally{
+  stopped.release();await admin.query(`DROP SCHEMA ${stoppedSchema} CASCADE`);
  }
  // Missing the first post-signal open is a no-fill; the historical Monday open
  // cannot be silently applied to a Tuesday cycle.

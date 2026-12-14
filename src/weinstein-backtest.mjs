@@ -1,6 +1,6 @@
 import {aggregateWeeks,completedWeekCutoff} from './weinstein.mjs';
 import {analyzeHistoricalPhases} from './weinstein-history.mjs';
-import {sizePaperPosition,simulateLongStop} from './paper-risk.mjs';
+import {fractionsEnabled,sizePaperPosition,simulateLongStop} from './paper-risk.mjs';
 
 const finite=x=>Number.isFinite(x);
 const percent=(next,base)=>base>0?(next/base-1)*100:null;
@@ -42,7 +42,7 @@ export function backtestWeinstein(daily,benchmarkDaily,{
   // Stop determined using ONLY weeks completed before this signal, with
   // no reference to the coming entry week.
   const stop=Math.min(...completed.slice(i-7,i+1).map(w=>w.low));
-  const allocation=sizePaperPosition({cash,entry:entryPrice,stop,fee,
+  const allocation=sizePaperPosition({exitSlippage:slippageFraction,fractional:fractionsEnabled(),cash,entry:entryPrice,stop,fee,
    riskFraction,maxAllocationFraction});
   if(!allocation.eligible){
    skipped.push({week:signal.week,reason:allocation.reason});continue

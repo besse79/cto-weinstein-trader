@@ -1,6 +1,6 @@
 import {aggregateWeeks,completedWeekCutoff} from './weinstein.mjs';
 import {analyzeHistoricalPhases} from './weinstein-history.mjs';
-import {sizePaperPosition,simulateLongStop} from './paper-risk.mjs';
+import {fractionsEnabled,sizePaperPosition,simulateLongStop} from './paper-risk.mjs';
 
 const NEXT_WEEK=7*86400000;
 const mondayAfter=week=>new Date(Date.parse(week+'T12:00:00Z')+NEXT_WEEK).toISOString().slice(0,10);
@@ -84,7 +84,7 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
    const bar=candidate.asset.map.get(week);
    if(!bar){skipped.push({symbol:candidate.symbol,week,reason:'MISSING_ENTRY_BAR'});continue}
    const entry=bar.open*(1+slippageFraction);
-   const allocation=sizePaperPosition({cash,entry,stop:candidate.stop,riskFraction,maxAllocationFraction,fee});
+   const allocation=sizePaperPosition({exitSlippage:slippageFraction,fractional:fractionsEnabled(),cash,entry,stop:candidate.stop,riskFraction,maxAllocationFraction,fee});
    if(!allocation.eligible){
     skipped.push({symbol:candidate.symbol,week,reason:allocation.reason});continue;
    }
