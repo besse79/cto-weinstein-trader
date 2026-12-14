@@ -1,3 +1,4 @@
+import {portfolioWindows} from './portfolio-windows.mjs';
 import {aggregateWeeks,completedWeekCutoff} from './weinstein.mjs';
 import {analyzeHistoricalPhases} from './weinstein-history.mjs';
 import {fractionsEnabled,sizePaperPosition,simulateLongStop} from './paper-risk.mjs';
@@ -15,11 +16,11 @@ const round=x=>Math.round(x*1000000)/1000000;
  * intraperiod stops afterwards; at most four concurrent EUR positions.
  */
 export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
- asOf=new Date().toISOString().slice(0,10),initialCash=500,holdWeeks=12,
+ asOf=new Date().toISOString().slice(0,10),initialCash=500,holdWeeks=12,fractional=fractionsEnabled(),
  fee=0.5,slippageFraction=0.001,maxPositions=4,
  riskFraction=0.01,maxAllocationFraction=0.25
 }={}){
- if(!Array.isArray(instruments)||instruments.length>750||
+ if(typeof fractional!=='boolean'||!Array.isArray(instruments)||instruments.length>750||
   !Number.isFinite(initialCash)||initialCash<=0||![4,8,12,26].includes(holdWeeks)||
   !Number.isInteger(maxPositions)||maxPositions<1||maxPositions>10||
   ![fee,slippageFraction,riskFraction,maxAllocationFraction].every(Number.isFinite)||
@@ -53,6 +54,9 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
   assets.push({symbol:asset.symbol,weeks,map,signals});
  }
  const calendar=[...new Set(assets.flatMap(a=>a.weeks.map(w=>w.week)))].sort();
+ // A strategy decision needs 40 prior weeks, then a completed signal
+ // and the following opening. Keep this warm-up visible in trailing reports.
+ const firstEligibleWeek=assets.map(asset=>asset.weeks[41]?.week).filter(Boolean).sort()[0];
  const positions=new Map(),trades=[],equityCurve=[],orders=[];
  let cash=initialCash,peak=initialCash,maxDrawdownPct=0;
  for(const week of calendar){
@@ -69,7 +73,7 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
     trades.push({symbol,signalWeek:p.signalWeek,entryWeek:p.entryWeek,exitWeek:week,
      entryPrice:p.entryPrice,exitPrice:fill,stop:p.stop,quantity:p.qty,pnl,
      exitReason:'OPEN_GAP',holdingWeeks:p.held+1});
-    orders.push({symbol,week,side:'SELL',reason:'OPEN_GAP'});
+    orders.push({symbol,week,side:'SELL',reason:'OPEN_GAP',notional:p.qty*fill,fee,slippage:p.qty*(bar.open-fill)});
     positions.delete(symbol);
    }
   }
@@ -84,7 +88,7 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
    const bar=candidate.asset.map.get(week);
    if(!bar){skipped.push({symbol:candidate.symbol,week,reason:'MISSING_ENTRY_BAR'});continue}
    const entry=bar.open*(1+slippageFraction);
-   const allocation=sizePaperPosition({exitSlippage:slippageFraction,fractional:fractionsEnabled(),cash,entry,stop:candidate.stop,riskFraction,maxAllocationFraction,fee});
+   const allocation=sizePaperPosition({exitSlippage:slippageFraction,fractional,cash,entry,stop:candidate.stop,riskFraction,maxAllocationFraction,fee});
    if(!allocation.eligible){
     skipped.push({symbol:candidate.symbol,week,reason:allocation.reason});continue;
    }
@@ -92,7 +96,8 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
    cash-=cost;
    positions.set(candidate.symbol,{...candidate,qty:allocation.quantity,cost,
     entryPrice:entry,held:0});
-   orders.push({symbol:candidate.symbol,week,side:'BUY',reason:'PHASE2_CONFIRMED_PRIOR_WEEK'});
+   orders.push({symbol:candidate.symbol,week,side:'BUY',reason:'PHASE2_CONFIRMED_PRIOR_WEEK',
+    notional:allocation.quantity*entry,fee,slippage:allocation.quantity*(entry-bar.open)});
   }
   // Evaluate intraperiod lows and the predefined holding horizon after
   // entries. A gap can breach the stop even on the entry week.
@@ -111,7 +116,8 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
    trades.push({symbol,signalWeek:p.signalWeek,entryWeek:p.entryWeek,exitWeek:week,
     entryPrice:p.entryPrice,exitPrice:fill,stop:p.stop,quantity:p.qty,
     pnl:proceeds-p.cost,exitReason:reason,holdingWeeks:p.held});
-   orders.push({symbol,week,side:'SELL',reason});
+   orders.push({symbol,week,side:'SELL',reason,notional:p.qty*fill,fee,
+    slippage:p.qty*((stop.triggered?stop.fill:bar.close)-fill)});
    positions.delete(symbol);
   }
   const unrealized=[...positions.values()].reduce((sum,p)=>{
@@ -122,7 +128,7 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
   const equity=round(cash+unrealized);
   peak=Math.max(peak,equity);
   maxDrawdownPct=Math.max(maxDrawdownPct,peak>0?(1-equity/peak)*100:0);
-  equityCurve.push({week,cash:round(cash),equity,openPositions:positions.size});
+  equityCurve.push({week,warmup:!firstEligibleWeek||week<firstEligibleWeek,cash:round(cash),equity,openPositions:positions.size});
   if(cash<-0.00001||positions.size>maxPositions)throw Error('Portfolio invariant violated');
  }
  const finalEquity=equityCurve.at(-1)?.equity??initialCash;
@@ -146,7 +152,8 @@ export function backtestWeinsteinPortfolio(instruments,benchmarkDaily,{
   winRatePct:trades.length?trades.filter(t=>t.pnl>0).length/trades.length*100:null,
   holdWeeks,maxPositions,fee,slippageFraction,
   positionsOpen:[...positions.keys()],closedPnl:round(closedPnl),
-  trades,orders,skipped,equityCurve,periods,
+  trades,orders,skipped,equityCurve,periods,fractional,
+  windows:portfolioWindows({equityCurve,orders,trades,benchmarkDaily}),
   symbolsAnalyzed:assets.length,
   assumptions:[
    'Signals confirmed at past weekly closes; entry at next week opening only.',
