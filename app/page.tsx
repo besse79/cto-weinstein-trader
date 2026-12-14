@@ -16,7 +16,11 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
 type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
-type PortfolioBacktest={initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
+type WindowStats={weeks:number;available:boolean;returnPct:number;benchmarkPct:number|null;annualizedPct:number|null;
+ maxDrawdownPct:number;sharpe:number|null;sortino:number|null;profitFactor:number|null;executions:number;winRatePct:number|null;
+ averageHoldingWeeks:number|null;exposurePct:number;turnoverPct:number;fees:number;slippage:number};
+const displayMetric=(v:number|null)=>v==null?'—':v.toLocaleString('fr-FR',{maximumFractionDigits:2});
+type PortfolioBacktest={windows?:WindowStats[];initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
 type PaperCandidate={id:number|string;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[];executionStatus?:string;executionReason?:string|null};
 type PaperCandidates={mode:string;source?:string;automatic?:boolean;status?:string;businessDay?:string|null;dataMode?:string|null;certified?:boolean;warning?:string|null;paperEnabled?:boolean;executionAuthorized?:false;reportComplete?:boolean;reportBlockReason?:string|null;screened?:number;orderCount?:number;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string|null;candidates:PaperCandidate[];limitations:string[];blockReasons?:string[];noFillReasons?:{symbol?:string;reason:string}[]};
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
@@ -28,6 +32,9 @@ export default function Home(){
  const [paperCandidates,setPaperCandidates]=useState<PaperCandidates|null>(null),[paperError,setPaperError]=useState(''),[paperBusy,setPaperBusy]=useState(false),[paperOrderBusy,setPaperOrderBusy]=useState(false);
  const [marketStatus,setMarketStatus]=useState<MarketStatus|null>(null);
  const [indexCoverage,setIndexCoverage]=useState<IndexCoverage|null>(null);
+ const [lot,setLot]=useState("actuel-fraction");
+ const [latest,setLatest]=useState('');
+ const [researchSource,setResearchSource]=useState('');
  const [portfolioHorizon,setPortfolioHorizon]=useState(12),[portfolioBacktest,setPortfolioBacktest]=useState<PortfolioBacktest|null>(null),[portfolioBacktestError,setPortfolioBacktestError]=useState(''),[portfolioBusy,setPortfolioBusy]=useState(false);
  const [syncBusy,setSyncBusy]=useState(false),[batches,setBatches]=useState<UniverseBatch[]>([]),[batchIndex,setBatchIndex]=useState(0),[screenView,setScreenView]=useState<'TOP'|'PHASE2'|'PHASE1'|'OTHER'|'MISSING'>('TOP');
  async function load(){try{
@@ -114,12 +121,14 @@ export default function Home(){
   }catch(e){setMessage('Import partiel : '+ok+' / '+batches.length+' lots terminés. '+String(e))}
   finally{setSyncBusy(false);await load();await loadPaperCandidates()}
  }
- async function loadPortfolioBacktest(weeks=portfolioHorizon){
+ async function loadPortfolioBacktest(weeks=portfolioHorizon,mode=lot){
   setPortfolioBusy(true);setPortfolioBacktestError('');
   try{
-   const response=await fetch('/api/portfolio-backtest?weeks='+weeks,{cache:'no-store'});
+   const response=await fetch(mode.startsWith('actuel-')?'/api/portfolio-backtest?mode='+mode.slice(7)+'&weeks='+weeks:'/api/portfolio-archive?mode='+mode+'&weeks='+weeks,{cache:'no-store'});
    const data=await response.json();
-   if(!response.ok)throw Error(data.error||'Simulation portefeuille indisponible');
+   if(!response.ok)throw Error(data.error==='EUR benchmark stale'?'EXSA.DE est périmé dans la base locale. Les archives restent consultables.':data.error||'Simulation portefeuille indisponible');
+   if(mode.startsWith('actuel-')){if(!data.historicalOnly||data.executionAuthorized!==false||data.mode!==mode.slice(7))throw Error('Simulation invalide');setLatest(data.latest);setResearchSource(data.source==='MKD'?(data.supplement?'MKD_FT':'MKD'):'LOCAL')}
+   else if((!data.historicalOnly||data.asOf!=='2026-11-13'||data.mode!==mode||data.executionAuthorized!==false))throw Error('Archive invalide');
    setPortfolioBacktest(data.result);
   }catch(e){setPortfolioBacktest(null);setPortfolioBacktestError(String(e))}
   finally{setPortfolioBusy(false)}
@@ -157,6 +166,8 @@ export default function Home(){
    {(data.mkdPaperCycle.quality_status==='staged_unverified'||data.mkdPaperCycle.details.dataMode==='MKD_STAGED_PAPER')&&<p><strong>staged_unverified — simulation PAPER uniquement, non certifiée.</strong> Le statut de MarketDataHub n’a pas été modifié.</p>}
    {!data.mkdPaperCycle.certified&&data.mkdPaperCycle.status==='SUCCESS'&&<p>Résultats simulés avec données non certifiées; ils ne sont pas mélangés à un backtest certifié.</p>}
    {Array.isArray(data.mkdPaperCycle.details?.reasons)&&<p>Blocages : {(data.mkdPaperCycle.details.reasons as string[]).join(' · ')}</p>}
+   {Array.isArray(data.mkdPaperCycle.details.pending)&&data.mkdPaperCycle.details.pending.map(p=>
+    <p key={p.symbol}><strong>{p.symbol} · intention en attente</strong> · {p.mic} · séance du {p.session} · {p.quantity} titre(s) réservés · stop {euro(p.stop)}. Aucune exécution confirmée. Le cours d’ouverture, la provenance et le risque restent à vérifier.</p>)}
    {data.mkdPaperCycle.marks.length>0&&<small>Marquage : {data.mkdPaperCycle.marks.map(x=>`${x.symbol} ${x.quality_status} (${x.session_day}, ${x.provider??'provider absent'}, rev. ${x.revision??'absente'}, publié ${x.published_at??'absent'}, observé ${x.observed_at??'absent'})`).join(' · ')}</small>}
    {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, fill ${x.fill_day}, ${x.provider} rev. ${x.revision}, observé ${x.observed_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
   </div>}
@@ -229,7 +240,7 @@ export default function Home(){
        <td><Link href={'/instrument/'+encodeURIComponent(x.symbol)}>{x.name} ({x.symbol})</Link></td>
        <td>{x.signalWeek}</td><td>{x.quoteDay} · {euro(x.quotePrice)}</td><td>{euro(x.stop)}</td>
        <td>{x.quantity}</td><td>{euro(x.maxPlannedLoss)}</td>
-       <td>{paperCandidates.source==='MKD_PAPER'?<span>{x.executionStatus??'Évalué par le prochain cycle'}</span>:x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
+       <td>{paperCandidates.source==='MKD_PAPER'?<span>{x.executionReason==='PENDING_VERIFIED_NEXT_OPEN'?'Intention en attente':x.executionReason||x.executionStatus||'Évalué par le prochain cycle'}</span>:x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
       </tr>)}
       {paperCandidates.weekendResearchOnly&&<tr><td colSpan={7}>Revue du samedi/dimanche : aucun achat PAPER avant la prochaine séance.</td></tr>}
       {paperCandidates.eligibleCount===0&&<tr><td colSpan={7}>Aucun achat : attendre une cassure confirmée ou corriger les données absentes.</td></tr>}
@@ -283,10 +294,12 @@ export default function Home(){
    <p className="muted">Classement indicatif sur semaines clôturées et benchmark de même devise. Le score de veille classe les configurations proches, sans représenter une probabilité ni autoriser un achat. Une cassure quotidienne en cours de semaine reste provisoire ; seule la clôture hebdomadaire peut confirmer la phase 2.</p>
    </section>:tab===2?<section>
     <h2>V4 · Backtesting portefeuille multi-actions</h2>
-    <p className="muted">Portefeuille fictif unique de 500 €, capital partagé entre les actions françaises importées. Signaux Weinstein hebdomadaires, entrée la semaine suivante, quatre positions maximum, frais et stops simulés. Aucune écriture en base et aucun ordre réel.</p>
+    {lot.startsWith('actuel-')?<p className="notice">Simulation historique · EXSA.DE {portfolioBusy||portfolioBacktestError?'':latest}. {researchSource==='MKD_FT'?'MKD · staged_unverified. Financial Times le 24 octobre 2025.':researchSource==='MKD'?'MKD · staged_unverified.':researchSource==='LOCAL'?'Historique local.':''} Composition rétrospective, opérations sur titres incomplètes. Hors PAPER.</p>:<p className="notice">Archive au 13 novembre 2026 · EXSA.DE. Le calcul courant exige un indice à jour. Séance du 24 octobre 2025 complétée avec le Financial Times. Univers reconstitué après les faits, opérations sur titres incomplètes. Résultats séparés du PAPER.</p>}
+    <div className="chart-toolbar"><strong>Quantité simulée</strong><div>{['actuel-fraction','actuel-entier','fraction','entier'].map(m=><button key={m} disabled={portfolioBusy} className={lot===m?'active':''} onClick={()=>{setLot(m);void loadPortfolioBacktest(portfolioHorizon,m)}}>{m==='fraction'?'Fractions · archive':m==='entier'?'Titres entiers · archive':m==='actuel-fraction'?'Fractions · courant':'Titres entiers · courant'}</button>)}</div></div>
+    <p className="muted">Portefeuille fictif unique de 500 €, capital partagé entre les valeurs en euros. Signaux Weinstein hebdomadaires, entrée la semaine suivante, quatre positions maximum, frais et stops simulés. Aucune écriture en base et aucun ordre réel.</p>
     <div className="chart-toolbar">
      <strong>Durée maximale de détention</strong>
-     <div>{[4,8,12,26].map(weeks=><button key={weeks} className={portfolioHorizon===weeks?'active':''} onClick={()=>{setPortfolioHorizon(weeks);void loadPortfolioBacktest(weeks)}}>{weeks} sem.</button>)}</div>
+     <div>{[4,8,12,26].map(weeks=><button disabled={portfolioBusy} key={weeks} className={portfolioHorizon===weeks?'active':''} onClick={()=>{setPortfolioHorizon(weeks);void loadPortfolioBacktest(weeks)}}>{weeks} sem.</button>)}</div>
     </div>
     {portfolioBusy?<p>Calcul en cours...</p>:portfolioBacktestError?<div className="notice" role="alert">{portfolioBacktestError}</div>:portfolioBacktest&&<>
       <div className="cards">
@@ -297,6 +310,14 @@ export default function Home(){
        <article><small>Taux de transactions gagnantes</small><h2>{portfolioBacktest.winRatePct==null?'—':portfolioBacktest.winRatePct.toFixed(1)+' %'}</h2></article>
        <article><small>Actions analysées</small><h2>{portfolioBacktest.symbolsAnalyzed}</h2></article>
       </div>
+      {portfolioBacktest.windows&&<>
+       <h3>Résultats sur les dernières semaines complètes</h3>
+       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. EXSA.DE est comparé en prix. Les coûts figurent déjà dans le rendement net.</p>
+       <div className="table"><table><thead><tr>{['Semaines','Net %','EXSA %','Annualisé %','Recul %','Sharpe','Sortino','Facteur de profit','Exécutions','Gagnants %','Détention (sem.)','Exposition %','Rotation %','Frais','Glissement'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+       <tbody>{portfolioBacktest.windows.map(w=><tr key={w.weeks}><td>{w.weeks}</td>
+       {w.available?<>{[w.returnPct,w.benchmarkPct,w.annualizedPct,w.maxDrawdownPct,w.sharpe,w.sortino,w.profitFactor,w.executions,w.winRatePct,w.averageHoldingWeeks,w.exposurePct,w.turnoverPct].map((v,i)=><td key={i}>{displayMetric(v)}</td>)}<td>{euro(w.fees)}</td><td>{euro(w.slippage)}</td></>:<td colSpan={14}>Historique incomplet</td>}</tr>)}</tbody></table></div>
+       <small>Sharpe et Sortino annualisés à taux nul. Exposition moyenne en fin de semaine. Rotation cumulée des achats et ventes sur encours moyen. Les tirets signalent une mesure indisponible ou non définie.</small>
+      </>}
       <h3>Comparaison de trois périodes chronologiques</h3>
       <p className="muted">Découpage fixe 60 % / 20 % / 20 % du calendrier, sans réglage des paramètres : indicateurs descriptifs, pas validation statistique hors échantillon.</p>
       <div className="table"><table><thead><tr><th>Période</th><th>Du</th><th>Au</th><th>Semaines</th><th>Performance</th><th>Sorties</th></tr></thead>
@@ -317,7 +338,7 @@ export default function Home(){
     </>}
   </section>:
   <section><h2>Portefeuille</h2>
-  <div className="table"><table><thead><tr><th>Valeur</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Stop</th><th>Signal</th><th>Action</th></tr></thead><tbody>{data?.positions.length?data.positions.map(p=><tr key={p.id}><td>{p.name}<small>{p.symbol}</small></td><td>{p.qty}</td><td>{euro(p.avg)}</td><td>{euro(p.last)}</td><td>{euro(p.stop)}</td><td>{p.alert}</td><td><button disabled={p.last==null} onClick={()=>void order(p,'SELL')}>Vendre paper</button></td></tr>):<tr><td colSpan={7}>Aucune position ouverte</td></tr>}</tbody></table></div>
-  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Date</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{new Date(o.created_at).toLocaleString('fr-FR')}</td><td>{o.symbol}</td><td>{o.side}</td><td>{o.qty}</td><td>{euro(Number(o.price))}</td></tr>)}</tbody></table></div></section>}
+  <div className="table"><table><thead><tr><th>Valeur</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Stop</th><th>Signal</th><th>Action</th></tr></thead><tbody>{data?.positions.length?data.positions.map(p=><tr key={p.id}><td>{p.name}<small>{p.symbol}</small></td><td>{Number(p.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{euro(p.avg)}</td><td>{euro(p.last)}</td><td>{euro(p.stop)}</td><td>{p.alert}</td><td><button disabled={p.last==null} onClick={()=>void order(p,'SELL')}>Vendre paper</button></td></tr>):<tr><td colSpan={7}>Aucune position ouverte</td></tr>}</tbody></table></div>
+  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Date</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{new Date(o.created_at).toLocaleString('fr-FR')}</td><td>{o.symbol}</td><td>{o.side}</td><td>{Number(o.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{euro(Number(o.price))}</td></tr>)}</tbody></table></div></section>}
  </main>;
 }

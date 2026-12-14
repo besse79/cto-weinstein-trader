@@ -99,3 +99,21 @@ test('large EUR-only portfolios above the former 150-ticker cap remain bounded a
  assert.ok(result.equityCurve.every(x=>x.cash>=-1e-7&&x.openPositions<=4));
  assert.throws(()=>backtestWeinsteinPortfolio(Array.from({length:751},(_,i)=>({...assets[0],symbol:'OVER'+i})),benchmark,options),/Invalid/);
 });
+
+test('trailing horizons reconcile execution costs against one continuous account',()=>{
+ const r=backtestWeinsteinPortfolio(assets,benchmark,{...options,fractional:true});
+ assert.ok(r.trades.some(t=>!Number.isInteger(t.quantity)));
+ assert.deepEqual(r.windows.map(x=>x.weeks),[4,13,26,52,104]);
+ const full=r.windows.at(-1);
+ assert.equal(full.available,true);
+ assert.equal(full.executions,r.orders.length);
+ assert.equal(full.closed,r.tradeCount);
+ assert.equal(full.fees,r.orders.length*.5);
+ assert.ok(full.slippage>0 && full.turnoverPct>0 && full.exposurePct>0);
+ assert.ok(full.benchmarkPct>0);
+ assert.equal(r.windows[0].annualizedPct,null);
+ assert.equal(r.windows[0].fees,0);
+ const short=backtestWeinsteinPortfolio(assets.slice(0,1).map(a=>({...a,daily:a.daily.slice(0,55)})),[],options);
+ assert.equal(short.windows.at(-1).available,false);
+ assert.equal(short.windows[0].benchmarkPct,null);
+});
