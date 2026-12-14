@@ -2,6 +2,8 @@
 
 Application Next.js et PostgreSQL d'analyse technique selon Stan Weinstein. Portefeuille fictif de **500 €**, aucune connexion bancaire ou ordre réel.
 
+Pour une instance MKD PAPER déjà configurée, voir le [lancement du web compilé](docs/production-paper-web.md).
+
 ## Installer et mettre à jour sous WSL
 
 Prérequis : WSL Ubuntu, Git et Docker Desktop avec intégration WSL.
