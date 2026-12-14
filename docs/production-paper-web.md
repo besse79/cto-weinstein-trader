@@ -21,3 +21,7 @@ Monter l’artefact et ses dépendances en lecture seule à `/app` et `/app/node
 Valider sur base restaurée en lecture seule. Comparer les réponses de `/api/dashboard`, `/api/paper-candidates`, `/api/scanner?snapshot=latest`, des variantes EUR et USD et des simulations courantes et archivées. Sur la copie seulement, vérifier qu’un scan en échec remplace immédiatement le succès précédent dans l’interface. Tester l’affichage mobile et ordinateur. Vérifier le refus d’un digest erroné et de tout paramètre autorisant un courtier ou le réel.
 
 Après CI et recette, appliquer uniquement au web avec la configuration validée et `docker compose up -d --no-deps --no-build --pull never web`. Répéter les comparaisons. En cas d’écart, réappliquer au web la configuration précédente avec le même projet Compose et le répertoire antérieur. Aucune migration ni restauration de portefeuille ne fait partie de cette procédure.
+
+## Horodatage PAPER du règlement
+
+La politique automatique est décrite dans [Ouverture différée](paper-eod.md). Les ordres et les événements de séance ont des horodatages distincts.

@@ -22,7 +22,7 @@ test('eligible PAPER buy: one whole share, bounded risk, no execution',()=>{
  assert.equal(c.eligible,true);
  assert.equal(c.quantity,1);
  assert.equal(c.stop,98);
- assert.ok(Math.abs(c.maxPlannedLoss-3.098)<1e-10);
+ assert.ok(Math.abs(c.maxPlannedLoss-3.198)<1e-10);
  assert.equal(c.quotePrice,100);
  assert.equal(c.signalWeek,'2026-11-09');
  assert.equal(r.cash,500);
