@@ -15,7 +15,7 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
   first_available_at:string;observed_at:string;warning:string|null}[]};
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
-type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
+type ScanSummary={persisted?:boolean;finishedAt?:string;businessDay?:string;unavailable?:string;checkedInstruments?:number;mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
 type WindowStats={weeks:number;warmupWeeks:number;available:boolean;returnPct:number;benchmarkPct:number|null;annualizedPct:number|null;
  maxDrawdownPct:number;sharpe:number|null;sortino:number|null;profitFactor:number|null;executions:number;winRatePct:number|null;
  averageHoldingWeeks:number|null;exposurePct:number;turnoverPct:number;fees:number;slippage:number};
@@ -37,16 +37,21 @@ export default function Home(){
  const [researchSource,setResearchSource]=useState('');
  const [portfolioHorizon,setPortfolioHorizon]=useState(12),[portfolioBacktest,setPortfolioBacktest]=useState<PortfolioBacktest|null>(null),[portfolioBacktestError,setPortfolioBacktestError]=useState(''),[portfolioBusy,setPortfolioBusy]=useState(false);
  const [syncBusy,setSyncBusy]=useState(false),[batches,setBatches]=useState<UniverseBatch[]>([]),[batchIndex,setBatchIndex]=useState(0),[screenView,setScreenView]=useState<'TOP'|'PHASE2'|'PHASE1'|'OTHER'|'MISSING'>('TOP');
- async function load(){try{
-  const [r,s,u]=await Promise.all([
-    fetch('/api/dashboard',{cache:'no-store'}),
-    fetch('/api/scanner',{cache:'no-store'}),
-    fetch('/api/universe',{cache:'no-store'})
+ async function load(){
+  const get=async(path:string)=>{
+   const response=await fetch(path,{cache:'no-store'});
+   if(!response.ok)throw Error('API indisponible');
+   return response.json();
+  };
+  await Promise.all([
+   get('/api/dashboard').then(setData).catch(()=>{setData(null);setMessage('Portefeuille indisponible')}),
+   get('/api/scanner?snapshot=latest').then(scanned=>{
+    setScans(Array.isArray(scanned.results)?scanned.results:[]);setScanSummary(scanned);
+   }).catch(()=>{setScanSummary(null);setScans([]);setMessage('Scanner indisponible')}),
+   get('/api/universe').then(u=>setBatches(Array.isArray(u.batches)?u.batches:[]))
+    .catch(()=>setBatches([]))
   ]);
-  const [j,scanned,universe]=await Promise.all([r.json(),s.json(),u.json()]);
-  setData(j);setScans(Array.isArray(scanned.results)?scanned.results:[]);setScanSummary(scanned);
-  setBatches(Array.isArray(universe.batches)?universe.batches:[]);
- }catch{setMessage('API indisponible')}}
+ }
  async function loadPaperCandidates(){
   setPaperBusy(true);setPaperError('');
   try{
@@ -156,8 +161,11 @@ export default function Home(){
   {message&&<div className="notice" role="status">{message}</div>}
   {data?.error&&<div className="notice" role="alert">PostgreSQL indisponible : {data.error}</div>}
   {scanSummary?.source==='MKD_VERSIONED_READ_ONLY'&&<div className="notice" role="status">
-   Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} non qualifiés par le scanner de recherche · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
-   Cette vue de recherche garde ses contrôles d’historique; l’éligibilité PAPER staged est évaluée séparément par le cycle automatique et reste explicitement non certifiée. Aucun ordre réel n’est possible.
+   {scanSummary.unavailable?<strong>Scanner MKD indisponible · {scanSummary.businessDay} · {scanSummary.unavailable}</strong>:<>
+    <strong>Dernier scan MKD enregistré · {scanSummary.businessDay}</strong> · terminé le {scanSummary.finishedAt&&new Date(scanSummary.finishedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris'})} à Paris.
+    <p>{scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.checkedInstruments} contrôlés pour la fraîcheur · {scanSummary.counts?.excluded??scans.length} non qualifiés en recherche.</p>
+    <p>La sélection PAPER utilise un cycle distinct. Actualiser relit le rapport enregistré sans relancer les calculs.</p>
+   </>}
    <small>{Object.entries(scanSummary.benchmarks??{}).map(([currency,b])=>`${currency}: ${b.symbol} ${b.qualityStatus}, dernière séance ${b.latest??'absente'} (${b.barCount} barres)`).join(' · ')}</small>
   </div>}
   {data&&data.equity===null&&<div className="notice" role="alert">Valorisation indisponible · {data.valuationStatus}. Les positions restent affichées sans cours de substitution.</div>}
@@ -176,7 +184,7 @@ export default function Home(){
   {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection Weinstein des entrées confirmées en phase 2 et suivi des bases de fin de phase 1; une base n’est pas un signal d’achat. Les ordres PAPER sont produits uniquement par le cycle automatique après validation des contrôles d’identité, provenance, séance, fraîcheur et risque. Aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
     <p className="muted">{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Scanner raccordé aux endpoints MKD versionnés en lecture seule. La couverture, la qualité et les exclusions apparaissent dans le tableau. La source MKD observée n’autorise pas d’ordre tant que sa provenance reste incomplète.':'Collecte quotidienne et surveillance selon les sources gratuites configurées. Aucun compte de courtage.'}</p>
-    {scanSummary?.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
+    {scanSummary&&scanSummary.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
       <select value={batchIndex} onChange={e=>setBatchIndex(Number(e.target.value))} style={{margin:10,padding:8}}>
        {batches.map((b,i)=><option key={b.id} value={i}>{b.name} ({b.symbols.length} titres)</option>)}
       </select>

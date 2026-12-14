@@ -1,3 +1,4 @@
+import {readMkdScanDisplay} from '../../../src/mkd-scan-display.mjs';
 import {parisClock} from '../../../src/market-collection-plan.mjs';
 import {pool} from '../../../lib/db';
 import {scanWeinstein} from '../../../src/weinstein.mjs';
@@ -25,6 +26,10 @@ export async function GET(request:Request){
    return Response.json({error:'Unsupported currency filter'},{status:400});
   const now=new Date(),asOf=parisClock(now).day;
   const mkdEnabled=process.env.MKD_READ_ONLY_ENABLED==='true';
+  if(mkdEnabled&&new URL(request.url).searchParams.get('snapshot')==='latest'){
+   const report=await readMkdScanDisplay(pool,currency??'');
+   return Response.json(report,{headers:{'Cache-Control':'no-store'}});
+  }
   const excluded=mkdEnabled?[]:EXCLUDED_SYMBOLS;
   const all=(await pool.query(
    currency?"SELECT id,symbol,name,currency FROM instruments WHERE currency=$1 AND NOT (symbol = ANY($2::text[])) ORDER BY symbol":
