@@ -10,7 +10,7 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
  paperOnly:true;paperEnabled:boolean;marks:{symbol:string;quantity:number;close:number;session_day:string;
   quality_status:string;provider:string|null;revision:number|null;published_at:string|null;
   first_available_at:string|null;observed_at:string|null}[];
- events:{order_id:string;quantity:number;price:number;stop:number|null;fee:number;planned_loss_eur:number|null;slippage_eur:number|null;
+ events:{order_id:string;mic:string;quantity:number;price:number;stop:number|null;fee:number;planned_loss_eur:number|null;slippage_eur:number|null;
   side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
   data_mode:string;certified:boolean;provider:string;revision:number;published_at:string;
   first_available_at:string;observed_at:string;created_at:string;warning:string|null}[]};
