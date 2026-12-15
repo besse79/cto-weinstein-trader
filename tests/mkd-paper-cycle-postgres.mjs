@@ -91,6 +91,7 @@ try{
  client=await scopedClient();
  await client.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
  await client.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+ await client.query(await readFile(new URL('../sql/migrations/007_mkd_mark_precision.sql',import.meta.url),'utf8'));
  const created=await client.query(`INSERT INTO instruments(symbol,name,currency)
   VALUES('FIX.PA','Frozen test fixture','EUR') RETURNING id`);
  const instrumentId=created.rows[0].id;
@@ -109,12 +110,12 @@ try{
 
  // Frozen, qualified weekly signal -> first post-signal session open BUY + EOD mark.
  const monday=await settleFixture(client,{businessDay:'2026-11-16',
-  scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
+  scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100.00000047})]}),...flags});
  assert.equal(monday.status,'SUCCESS');assert.equal(monday.orderCount,1);
  assert.equal(monday.buys[0].fillDay,'2026-11-16');assert.equal(monday.buys[0].signalDay,'2026-11-13');
  assert.equal(monday.positions,1);assert.ok(Math.abs(monday.cash-(500-.5-monday.buys[0].qty*100.1))<1e-6);
  assert.equal(monday.buys[0].price,100.1);
- assert.ok(Math.abs(monday.equity-(499.5-.1*monday.buys[0].qty))<1e-6);
+ assert.ok(Math.abs(monday.equity-(499.5-(100.1-100.00000047)*monday.buys[0].qty))<1e-6);
  assert.equal(monday.intents[0].status,'EXECUTED');
  assert.ok(monday.buys[0].plannedLoss<=5);
  assert.equal(monday.buys[0].recordedBusinessDay,'2026-11-17');
@@ -124,6 +125,12 @@ try{
  assert.equal(afterBuy.rows[0].qty,monday.buys[0].qty);assert.equal(!Number.isInteger(afterBuy.rows[0].qty),process.env.TF_PAPER_FRACTIONS==='1');assert.equal(afterBuy.rows.length,1);assert.equal(afterBuy.rows[0].side,'BUY');assert.equal(afterBuy.rows[0].mode,'PAPER');
  assert.equal(Number((await client.query('SELECT COUNT(*) FROM mkd_paper_position_marks')).rows[0].count),1);
 
+ const marked=(await client.query(`SELECT source_close::text,close::text,
+  round(quantity*source_close,6)=market_value_eur AS exact FROM mkd_paper_position_marks`)).rows[0];
+ assert.deepEqual(marked,{source_close:'100.00000047',close:'100.000000',exact:true});
+ await assert.rejects(client.query('UPDATE mkd_paper_position_marks SET market_value_eur=market_value_eur+0.000001'),
+   error=>error.code==='23514');
+ console.log('PASS decimal mark stored and wrong product rejected');
  // Retry is idempotent; next completed daily candle touches the stop and sells.
  const duplicate=await executeMkdPaperCycle(client,{businessDay:'2026-11-17',
   scan:scan({asOf:'2026-11-17T15:00:00Z',bars:[bar('2026-11-16',{open:100,high:101,low:99,close:100})]}),...flags});
@@ -154,6 +161,7 @@ try{
  stagedClient=await scopedClient(stagedSchema);
  await stagedClient.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
  await stagedClient.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+ await stagedClient.query(await readFile(new URL('../sql/migrations/007_mkd_mark_precision.sql',import.meta.url),'utf8'));
  await stagedClient.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
  const stagedBuy=await settleFixture(stagedClient,{businessDay:'2026-11-16',
   scan:scan({asOf:'2026-11-18T23:00:00.000Z',dataMode:'MKD_STAGED_PAPER',paperEligible:true,completeStaged:true,
@@ -180,6 +188,7 @@ try{
  try{
   await pend.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
   await pend.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+  await pend.query(await readFile(new URL('../sql/migrations/007_mkd_mark_precision.sql',import.meta.url),'utf8'));
   await pend.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
   const sessions=['2026-11-13','2026-11-16','2026-11-17'].map(date=>({date,opensAt:date+'T08:00:00Z'}));
   const firstOpenByMic={XPAR:weeklyOpen(sessions,'2026-11-16')};
@@ -261,6 +270,7 @@ try{
  try{
   await stopped.query(await readFile(new URL('../sql/init.sql',import.meta.url),'utf8'));
   await stopped.query(await readFile(new URL('../sql/migrations/006_mkd_paper_cycles.sql',import.meta.url),'utf8'));
+  await stopped.query(await readFile(new URL('../sql/migrations/007_mkd_mark_precision.sql',import.meta.url),'utf8'));
   await stopped.query(`INSERT INTO instruments(symbol,name,currency) VALUES('FIX.PA','Frozen test fixture','EUR')`);
   const result=await settleFixture(stopped,{businessDay:'2026-11-16',
     scan:scan({bars:[bar('2026-11-16',{open:100,high:101,low:95,close:99})]}),...flags});

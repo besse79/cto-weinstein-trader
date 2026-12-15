@@ -23,10 +23,13 @@ export function reconcilePaperDisplay({positions,cash,cycle}){
      !m.provider||!Number.isInteger(m.revision)||m.revision<1||
      !m.session_day||m.session_day>cycle.business_day||
      !Number.isFinite(m.market_value_eur)||m.market_value_eur<0||
-     Math.abs(m.close*m.quantity-m.market_value_eur)>(m.quantity+1)*0.00000051)
+     (m.source_close!=null
+       ?m.close_precision!=='SOURCE_DECIMAL'||m.product_verified!==true||Number(m.source_close)!==m.close
+       :m.close_precision==='SOURCE_DECIMAL'||Math.abs(m.close*m.quantity-m.market_value_eur)>(m.quantity+1)*0.00000051))
    return unavailable('POSITION_MARK_MISMATCH');
   value+=m.market_value_eur;
-  marked.push({...p,last:m.close,quoteDate:m.session_day,
+  marked.push({...p,last:m.close,quoteDate:m.session_day,marketValue:m.market_value_eur,
+   closePrecision:m.close_precision??'LEGACY_6DP',sourceClose:m.source_close??null,
    alert:!p.stop?'STOP_MISSING':m.close<=p.stop?'SELL_REVIEW':'HOLD'});
  }
  if(!equalAmount(value,cycle.market_value_eur)||!equalAmount(cycle.cash_eur+value,cycle.equity_eur))

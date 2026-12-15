@@ -373,7 +373,10 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
    if(!bar||scan.dataMode==='MKD_CERTIFIED'&&!provenanceOk(bar)||
       scan.dataMode==='MKD_STAGED_PAPER'&&!stagedTraceOk(bar))throw Error('NEW_POSITION_MARK_PROVENANCE_BLOCKED:'+symbol);
    if(bar.day!==row.expectedLatestSession)throw Error('NEW_POSITION_MARK_NOT_LAST_MIC_SESSION:'+symbol);
-   const value=round(qty*bar.close);marketValue=round(marketValue+value);
+   // The SQL constraint and portfolio ledger use the same decimal product.
+   const value=(await db.query('SELECT round($1::numeric * $2::numeric,6)::float8 AS value',
+    [qty,bar.close])).rows[0].value;
+   marketValue=round(marketValue+value);
    finalMarks.push({symbol,qty,bar,instrument,value});
   }
   const finalEquity=round(ledger.cash+marketValue);
@@ -393,14 +396,14 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
    const publishedAt=bar.publishedAt;
    const availableAt=bar.firstAvailableAt;
    await db.query(`INSERT INTO mkd_paper_position_marks(business_day,instrument_id,symbol,quantity,close,
-    market_value_eur,session_day,quality_status,provider,revision,published_at,first_available_at,observed_at)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(business_day,instrument_id) DO UPDATE
-    SET quantity=EXCLUDED.quantity,close=EXCLUDED.close,market_value_eur=EXCLUDED.market_value_eur,
+    market_value_eur,session_day,quality_status,provider,revision,published_at,first_available_at,observed_at,source_close)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT(business_day,instrument_id) DO UPDATE
+    SET quantity=EXCLUDED.quantity,close=EXCLUDED.close,source_close=EXCLUDED.source_close,market_value_eur=EXCLUDED.market_value_eur,
     session_day=EXCLUDED.session_day,quality_status=EXCLUDED.quality_status,provider=EXCLUDED.provider,
     revision=EXCLUDED.revision,published_at=EXCLUDED.published_at,
     first_available_at=EXCLUDED.first_available_at,observed_at=EXCLUDED.observed_at`,
     [businessDay,mark.instrument.id,mark.symbol,mark.qty,bar.close,mark.value,bar.day,bar.qualityStatus,
-     provider,revision,publishedAt,availableAt,bar.observedAt]);
+     provider,revision,publishedAt,availableAt,bar.observedAt,bar.close]);
   }
   const intents=intentHistory({previous,pending,buys,noFillReasons,candidates:screened.candidates});
   const details={dataMode:scan.dataMode,certified:scan.certified===true,intents,
