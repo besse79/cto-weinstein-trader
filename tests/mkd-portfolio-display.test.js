@@ -25,3 +25,22 @@ test('blocked, missing, inconsistent and misidentified marks never fall back to 
  }
  assert.equal(reconcilePaperDisplay({positions:[],cash:500,cycle:null}).equity,500);
 });
+
+test('legacy mark preserves its booked value without inventing the lost source digits',()=>{
+ const qty=1.716736,rounded=18.809999,booked=32.291803;
+ const result=reconcilePaperDisplay({positions:[{...position,qty}],cash:467.433672,cycle:{
+  ...cycle,cash_eur:467.433672,market_value_eur:booked,equity_eur:499.725475,
+  marks:[{...mark,quantity:qty,close:rounded,market_value_eur:booked,source_close:null,close_precision:'LEGACY_6DP'}]}});
+ assert.equal(result.positions[0].marketValue,booked);
+ assert.equal(result.positions[0].sourceClose,null);
+ assert.equal(result.positions[0].closePrecision,'LEGACY_6DP');
+ assert.equal(result.equity,499.725475);
+ assert.equal(Number((qty*rounded).toFixed(6)),32.291802);
+});
+test('source decimal marks require exact database reconciliation even for one micro-euro',()=>{
+ const exact={...mark,source_close:'20.00000001',close_precision:'SOURCE_DECIMAL',close:20.00000001,product_verified:true};
+ assert.equal(run({marks:[exact]}).positions[0].sourceClose,'20.00000001');
+ for(const patch of [{product_verified:false,market_value_eur:24.691341},{product_verified:null},
+   {source_close:null},{source_close:'20'},{close_precision:'LEGACY_6DP'}])
+  assert.equal(run({marks:[{...exact,...patch}]}).equity,null);
+});

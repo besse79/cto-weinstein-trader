@@ -51,15 +51,30 @@ export async function GET(){
      FROM mkd_paper_cycle_runs r LEFT JOIN mkd_paper_valuation_runs v USING(business_day)
      ORDER BY r.business_day DESC LIMIT 1`)).rows[0]??null;
    if(latest){
-    const marks=(await db.query(`SELECT instrument_id::float8 AS instrument_id,symbol,quantity::float8 AS quantity,close::float8 AS close,
+    const marks=(await db.query(`SELECT instrument_id::float8 AS instrument_id,symbol,quantity::float8 AS quantity,
+      COALESCE(source_close,close)::float8 AS close,close::float8 AS stored_close,
+      source_close::text AS source_close,
+      CASE WHEN source_close IS NULL THEN 'LEGACY_6DP' ELSE 'SOURCE_DECIMAL' END AS close_precision,
+      round(quantity*source_close,6)=market_value_eur AND round(source_close,6)=close AS product_verified,
       market_value_eur::float8 AS market_value_eur,session_day::text AS session_day,quality_status,
       provider,revision,published_at,first_available_at,observed_at
       FROM mkd_paper_position_marks WHERE business_day=$1 ORDER BY symbol`,[latest.business_day])).rows;
-    const events=(await db.query(`SELECT e.side,i.symbol,e.signal_day::text AS signal_day,
+    const events=(await db.query(`SELECT e.order_id::text AS order_id,e.side,i.symbol,e.signal_day::text AS signal_day,
       e.fill_day::text AS fill_day,e.mic,e.source,e.quality_status,e.data_mode,e.certified,e.provider,
-      e.revision,e.published_at,e.first_available_at,e.observed_at,e.warning,e.created_at
+      e.revision,e.published_at,e.first_available_at,e.observed_at,e.warning,e.created_at,
+      o.qty::float8 AS quantity,o.price::float8 AS price,o.stop::float8 AS stop,o.fee::float8 AS fee,
+      (execution->>'plannedLoss')::float8 AS planned_loss_eur,
+      (execution->>'slippage')::float8 AS slippage_eur
       FROM mkd_paper_trade_events e JOIN instruments i ON i.id=e.instrument_id
-      ORDER BY e.created_at DESC LIMIT 30`)).rows;
+      JOIN orders o ON o.id=e.order_id AND o.instrument_id=e.instrument_id AND o.side=e.side
+      LEFT JOIN LATERAL (
+        SELECT entry AS execution FROM mkd_paper_cycle_runs r
+        CROSS JOIN LATERAL jsonb_array_elements(CASE e.side WHEN 'BUY' THEN r.details->'buys'
+         ELSE r.details->'exits' END) AS entry
+        WHERE r.business_day=(e.created_at AT TIME ZONE 'Europe/Paris')::date
+         AND entry->>'orderId'=e.order_id::text AND entry->>'symbol'=i.symbol
+      ) audit ON true
+      ORDER BY e.created_at DESC,e.order_id DESC LIMIT 30`)).rows;
     mkdPaperCycle={...latest,executionAuthorized:false,brokerCalls:0,marks,events,
      paperOnly:true,paperEnabled:process.env.WEINSTEIN_MKD_PAPER_ENABLED==='true'&&
       process.env.WEINSTEIN_PAPER_ONLY_MODE==='true'&&process.env.BROKER_ENABLED!=='true'&&
