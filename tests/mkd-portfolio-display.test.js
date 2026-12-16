@@ -44,3 +44,11 @@ test('source decimal marks require exact database reconciliation even for one mi
    {source_close:null},{source_close:'20'},{close_precision:'LEGACY_6DP'}])
   assert.equal(run({marks:[{...exact,...patch}]}).equity,null);
 });
+
+test('marked exposure and net loss at the stop count exit costs only once',async()=>{
+ const {positionRisk}=await import('../src/mkd-portfolio-display.mjs');
+ const p={qty:1.716736,stop:16.709999,cost:32.56632805376};
+ assert.deepEqual(positionRisk(p,32.291803),{unrealizedPnl:-.274525,residualRisk:4.133833,
+  stopNetPnl:-4.408358,estimatedExitFee:.5,stopFill:16.693289});
+ assert.equal(positionRisk({...p,stop:null},32.291803).residualRisk,null);
+});

@@ -42,3 +42,16 @@ test('pending, expired, cancelled, invalidated and executed remain distinct',()=
  assert.equal(intentHistory({...data,buys:[{symbol:'FIX',orderId:10}]})[0].status,'EXECUTED');
  assert.equal(intentHistory({...data,previous:new Map(),pending:[intent]})[0].status,'PENDING');
 });
+
+test('prospective quantity, fees and slipped ceiling are frozen before the target bar',async()=>{
+ const {openingTerms,acceptsOpening}=await import('../src/paper-opening.mjs');
+ for(const fractional of [true,false]){
+  const terms=openingTerms({...request,fractional});
+  const intent={terms,stop:terms.stop,quantity:terms.quantity,reference:terms.reference};
+  assert.ok(acceptsOpening(intent,terms.priceLimit,.5,fractional));
+  assert.ok(!acceptsOpening(intent,terms.priceLimit+.000001,.5,fractional));
+  assert.ok(!acceptsOpening({...intent,terms:null},terms.priceLimit,.5,fractional));
+  assert.ok(!acceptsOpening({...intent,terms:{...terms,priceLimit:999}},terms.priceLimit,.5,fractional));
+  assert.ok(!acceptsOpening(intent,terms.priceLimit,.6,fractional));
+ }
+});

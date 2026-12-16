@@ -54,3 +54,26 @@ export function intentHistory({previous,pending,buys,noFillReasons,candidates}){
  }
  return history;
 }
+
+// Freeze the maximum slipped fill BEFORE the opening. No observation from
+// the target session participates in the cap or quantity calculation.
+export const OPENING_POLICY='PRECOMMITTED_LIMIT_V1';
+export function openingTerms({cash,reference,stop,fee,fractional}){
+ const size=sizeOpening({cash,reference,stop,fee,fractional});
+ if(!size.eligible)return null;
+ const max=Math.min(size.stopFill+(size.riskBudget-2*fee)/size.quantity,
+  (cash*0.25-fee)/size.quantity);
+ const priceLimit=Math.floor(max*1e6)/1e6;
+ if(!Number.isFinite(priceLimit)||priceLimit<size.price)return null;
+ return {policy:OPENING_POLICY,cash,reference,stop,fee,fractional,quantity:size.quantity,priceLimit,
+  entrySlippage:PAPER_ENTRY_SLIPPAGE,exitSlippage:PAPER_EXIT_SLIPPAGE};
+}
+
+export function acceptsOpening(intent,price,fee,fractional){
+ const terms=intent?.terms;
+ if(!terms||terms.policy!==OPENING_POLICY||terms.fee!==fee||terms.fractional!==fractional||
+    terms.quantity!==intent.quantity||terms.stop!==intent.stop||terms.reference!==intent.reference)return false;
+ const expected=openingTerms(terms);
+ return !!expected&&Object.entries(expected).every(([key,value])=>terms[key]===value)&&
+  Number.isFinite(price)&&price<=terms.priceLimit&&price>terms.stop;
+}

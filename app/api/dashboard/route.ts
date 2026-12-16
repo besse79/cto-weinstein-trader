@@ -63,6 +63,11 @@ export async function GET(){
       e.fill_day::text AS fill_day,e.mic,e.source,e.quality_status,e.data_mode,e.certified,e.provider,
       e.revision,e.published_at,e.first_available_at,e.observed_at,e.warning,e.created_at,
       o.qty::float8 AS quantity,o.price::float8 AS price,o.stop::float8 AS stop,o.fee::float8 AS fee,
+      execution->>'committedAt' AS decision_at,execution->>'openAt' AS price_at,
+      e.observed_at AS received_at,o.created_at AS booked_at,execution->>'asOf' AS validation_as_of,
+      (execution->>'reference')::float8 AS reference_price,true AS experimental,
+      execution->'terms'->>'policy' AS opening_policy,(execution->'terms'->>'priceLimit')::float8 AS price_limit,
+      execution->>'reason' AS exit_reason,(execution->>'netPnl')::float8 AS realized_net_pnl,
       (execution->>'plannedLoss')::float8 AS planned_loss_eur,
       (execution->>'slippage')::float8 AS slippage_eur
       FROM mkd_paper_trade_events e JOIN instruments i ON i.id=e.instrument_id
