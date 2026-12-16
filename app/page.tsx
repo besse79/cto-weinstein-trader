@@ -2,7 +2,7 @@
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
 type Signal={id:number;symbol:string;name:string;currency:string;status:string;last:{day:string;close:number}|null};
-type Position={marketValue?:number;closePrecision?:string;sourceClose?:string|null;id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
+type Position={unrealizedPnl?:number;residualRisk?:number;stopFill?:number;stopNetPnl?:number;estimatedExitFee?:number;marketValue?:number;closePrecision?:string;sourceClose?:string|null;id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
 type Order={id:number;stop?:string|null;symbol:string;side:string;qty:number;price:number;fee:number;created_at:string};
 type MkdPaperCycle={business_day:string;status:string;order_count:number;details:Record<string,unknown>;
  cash_eur:number|null;market_value_eur:number|null;equity_eur:number|null;data_mode:string|null;
@@ -10,7 +10,8 @@ type MkdPaperCycle={business_day:string;status:string;order_count:number;details
  paperOnly:true;paperEnabled:boolean;marks:{symbol:string;quantity:number;close:number;session_day:string;
   quality_status:string;provider:string|null;revision:number|null;published_at:string|null;
   first_available_at:string|null;observed_at:string|null}[];
- events:{order_id:string;mic:string;quantity:number;price:number;stop:number|null;fee:number;planned_loss_eur:number|null;slippage_eur:number|null;
+ events:{decision_at:string|null;price_at:string|null;received_at:string;booked_at:string;validation_as_of:string|null;
+  reference_price:number|null;price_limit:number|null;opening_policy:string|null;exit_reason:string|null;realized_net_pnl:number|null;order_id:string;mic:string;quantity:number;price:number;stop:number|null;fee:number;planned_loss_eur:number|null;slippage_eur:number|null;
   side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
   data_mode:string;certified:boolean;provider:string;revision:number;published_at:string;
   first_available_at:string;observed_at:string;created_at:string;warning:string|null}[]};
@@ -27,6 +28,7 @@ type PaperCandidates={mode:string;source?:string;automatic?:boolean;status?:stri
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
 type MarketStatus={source:string;dataState:string;latestDay:string|null;scheduler:{active:boolean;state:'ACTIVE'|'ABSENT'};activeJobCount:number;staleRunningRecordCount:number;coverage:{instruments:number;with_history:number;needing_history:number;recent:number;latest_day:string|null};jobs:{job_type:string;business_day:string;status:string;presentedStatus:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string;finished_at:string|null}[];schedule:{timezone:string;eur:string;usd:string}};
 type Dashboard={mode:string;initial:number;cash:number;equity:number|null;valuationStatus:string;signals:Signal[];positions:Position[];orders:Order[];mkdPaperCycle:MkdPaperCycle|null;error?:string};
+const parisTime=(v:string|null)=>v?new Date(v).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'medium'}):'non documenté';
 const euro=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
 const six=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6});
 const exactEuro=(n:number|null|undefined)=>n==null?'—':six(n)+' €';
@@ -195,10 +197,33 @@ export default function Home(){
     </dl>
     {x.side==='BUY'&&x.planned_loss_eur!=null&&<small>Frais aller-retour et glissements inclus. Un écart à l’ouverture peut dépasser ce risque.</small>}
     <small>Signal du {x.signal_day??'cycle de gestion'} · séance de référence du {x.fill_day} · {x.mic} · {x.provider} révision {x.revision} · {x.quality_status}.</small>
-    <small>Publié {x.published_at} · disponible {x.first_available_at} · observé {x.observed_at} · enregistré {x.created_at}.</small>
+    {x.side==='BUY'?<>
+     <p>Simulation expérimentale différée · heures de Paris</p>
+     <dl>
+      <div><dt>Décision · intention</dt><dd>{parisTime(x.decision_at)}</dd></div>
+      <div><dt>Prix · ouverture historique</dt><dd>{parisTime(x.price_at)}</dd></div>
+      <div><dt>Réception MKD</dt><dd>{parisTime(x.received_at)}</dd></div>
+      <div><dt>Comptabilisation</dt><dd>{parisTime(x.booked_at)}</dd></div>
+     </dl>
+     <p>Ouverture de référence {x.reference_price==null?'non documentée':String(x.reference_price).replace('.',',')+' €'}. Coupure de validation du {parisTime(x.validation_as_of)}.</p>
+     <small>Ce prix historique sert à simuler une intention antérieure. Il ne prouve aucune possibilité d’achat à ce cours lors de la réception ou de la comptabilisation.</small>
+     <small>{x.opening_policy?'Plafond fixé avant ouverture, glissement inclus '+exactEuro(x.price_limit):'Aucun plafond de prix archivé avant ouverture. Le contrôle a posteriori peut favoriser les ouvertures moins chères.'}</small>
+    </>:<p>Sortie simulée · {x.exit_reason} · reçu {parisTime(x.received_at)} · comptabilisé {parisTime(x.booked_at)} à Paris · net {exactEuro(x.realized_net_pnl)}</p>}
+    <small>Publication {x.published_at} · première disponibilité {x.first_available_at}</small>
     {x.warning&&<small>{x.warning}</small>}
    </details>)}
   </div>}
+  {data?.positions.filter(p=>p.marketValue!=null).map(p=><section key={p.symbol} className="paper-execution">
+   <strong>{p.symbol} · dernière séance valorisée du {p.quoteDate}</strong>
+   <dl>
+    <div><dt>Résultat latent après frais d’achat</dt><dd>{exactEuro(p.unrealizedPnl)}</dd></div>
+    <div><dt>Stop actuel</dt><dd>{exactEuro(p.stop)}</dd></div>
+    <div><dt>Sortie au stop après glissement</dt><dd>{exactEuro(p.stopFill)}</dd></div>
+    <div><dt>Risque résiduel depuis la valorisation</dt><dd>{exactEuro(p.residualRisk)}</dd></div>
+    <div><dt>Résultat net au stop</dt><dd>{exactEuro(p.stopNetPnl)}</dd></div>
+   </dl>
+   <small>Simulation sur bougies journalières terminées, hors écart d’ouverture. Si le plus bas atteint le stop, vente totale au stop ou à l’ouverture si elle est inférieure. Glissement de 0,1 % et frais de sortie de {euro(p.estimatedExitFee)} inclus. Un relèvement ne prend effet qu’à la séance suivante.</small>
+  </section>)}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
   {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection Weinstein des entrées confirmées en phase 2 et suivi des bases de fin de phase 1; une base n’est pas un signal d’achat. Les ordres PAPER sont produits uniquement par le cycle automatique après validation des contrôles d’identité, provenance, séance, fraîcheur et risque. Aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
@@ -368,6 +393,6 @@ export default function Home(){
   <section><h2>Portefeuille</h2>
   <div className="table"><table><thead><tr><th>Valeur</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Valeur comptabilisée</th><th>Stop actuel</th><th>Signal</th><th>Action</th></tr></thead><tbody>{data?.positions.length?data.positions.map(p=><tr key={p.id}><td>{p.name}<small>{p.symbol}</small></td><td>{Number(p.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{exactEuro(p.avg)}</td><td>{markPrice(p)}<small>{p.quoteDate}</small>{p.closePrecision==='LEGACY_6DP'&&<small>Cours historique arrondi à six décimales</small>}</td><td>{exactEuro(p.marketValue)}</td><td>{exactEuro(p.stop)}</td><td>{p.alert}</td><td>{data.mkdPaperCycle?.paperEnabled?'Gestion automatique':<button disabled={p.last==null} onClick={()=>void order(p,'SELL')}>Vendre paper</button>}</td></tr>):<tr><td colSpan={8}>Aucune position ouverte</td></tr>}</tbody></table></div>
   {data?.positions.some(p=>p.closePrecision==='LEGACY_6DP')&&<p className="notice">Le cours historique a été arrondi après le calcul de la valeur. La multiplication du cours affiché par la quantité peut donc différer du montant comptabilisé.</p>}
-  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Date</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th><th>Frais</th><th>Stop</th><th>Risque initial</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{new Date(o.created_at).toLocaleString('fr-FR')}</td><td>{o.symbol}</td><td>{o.side}</td><td>{Number(o.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{exactEuro(Number(o.price))}</td><td>{euro(Number(o.fee))}</td><td>{exactEuro(o.stop==null?null:Number(o.stop))}</td><td>{exactEuro(data.mkdPaperCycle?.events.find(e=>e.order_id===String(o.id))?.planned_loss_eur)}</td></tr>)}</tbody></table></div></section>}
+  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Comptabilisation · Paris</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th><th>Frais</th><th>Stop</th><th>Risque initial</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{parisTime(o.created_at)}</td><td>{o.symbol}</td><td>{o.side}</td><td>{Number(o.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{exactEuro(Number(o.price))}</td><td>{euro(Number(o.fee))}</td><td>{exactEuro(o.stop==null?null:Number(o.stop))}</td><td>{exactEuro(data.mkdPaperCycle?.events.find(e=>e.order_id===String(o.id))?.planned_loss_eur)}</td></tr>)}</tbody></table></div></section>}
  </main>;
 }

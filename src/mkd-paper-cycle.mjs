@@ -1,7 +1,7 @@
 import {screenPaperCandidates,PAPER_FEE} from './paper-candidates.mjs';
 import {fractionsEnabled} from './paper-risk.mjs';
 import {evaluatePaperBar,PAPER_EXIT_SLIPPAGE} from './paper-execution.mjs';
-import {checkCommitment,intentHistory,sizeOpening,publicationDay,PAPER_ENTRY_SLIPPAGE} from './paper-opening.mjs';
+import {openingTerms,acceptsOpening,checkCommitment,intentHistory,sizeOpening,publicationDay,PAPER_ENTRY_SLIPPAGE} from './paper-opening.mjs';
 import {parisClock} from './market-collection-plan.mjs';
 
 const DAY=/^\d{4}-\d{2}-\d{2}$/;
@@ -183,7 +183,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
    await db.query(`UPDATE mkd_paper_cycle_runs SET status='BLOCKED',finished_at=now(),order_count=0,
     details=$2::jsonb WHERE business_day=$1`,[businessDay,JSON.stringify(details)]);
    await db.query('COMMIT');
-   return {status:'BLOCKED',businessDay,orderCount:0,initialCash:500,cash:500,
+   return {status:'BLOCKED',businessDay,orderCount:0,initialCash:500,cash:null,
     reasons:details.reasons,executionAuthorized:false,brokerCalls:0};
   }
   const settings=await db.query("SELECT key,value FROM settings WHERE key IN ('initial_cash','paper_only')");
@@ -199,8 +199,12 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
   const stops=await db.query(`SELECT s.instrument_id,i.symbol,s.initial_stop::float8 AS initial_stop,
     s.current_stop::float8 AS current_stop,s.entry_price::float8 AS entry_price,
     s.peak_price::float8 AS peak_price,
+    entry.fill_day::text AS entry_day,entry.mkd_instrument_id AS entry_iid,entry.mic AS entry_mic,
     (SELECT MAX(e.day)::text FROM paper_stop_evaluations e WHERE e.instrument_id=s.instrument_id) AS last_eval
-    FROM risk_stops s JOIN instruments i ON i.id=s.instrument_id FOR UPDATE OF s`);
+    FROM risk_stops s JOIN instruments i ON i.id=s.instrument_id
+    LEFT JOIN LATERAL (SELECT fill_day,mkd_instrument_id,mic FROM mkd_paper_trade_events
+     WHERE instrument_id=s.instrument_id AND side='BUY' ORDER BY order_id DESC LIMIT 1) entry ON true
+    FOR UPDATE OF s`);
   const stopSymbols=new Set(stops.rows.map(x=>x.symbol));
   for(const [symbol,qty] of ledger.positions)if(qty>0&&!stopSymbols.has(symbol))
    throw Error('OPEN_POSITION_STOP_MISSING:'+symbol);
@@ -230,8 +234,8 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
      [outcome.nextStop,outcome.peakPrice,stop.instrument_id]);
     await db.query(`INSERT INTO paper_stop_evaluations(instrument_id,day,action)
      VALUES($1,$2,'HOLD') ON CONFLICT DO NOTHING`,[stop.instrument_id,bar.day]);
-    stop.current_stop=outcome.nextStop;stop.peak_price=outcome.peakPrice;
-    holds.push({symbol,day:bar.day,stop:outcome.nextStop});
+    stop.current_stop=round(outcome.nextStop);stop.peak_price=round(outcome.peakPrice);
+    holds.push({symbol,day:bar.day,stop:stop.current_stop,previousStop:outcome.stopBeforeBar,mode:outcome.mode});
     return false;
   }
   for(const stop of stops.rows){
@@ -239,6 +243,9 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
    const qty=ledger.positions.get(symbol)??0;
    if(qty<=0)continue;
    if(!rowDataReady(row,scan.dataMode,scan.asOf))throw Error('OPEN_POSITION_DATA_BLOCKED:'+symbol);
+   if(stop.entry_iid!==row.instrumentId||stop.entry_mic!==row.mic||
+      !stop.last_eval||!stop.entry_day||stop.last_eval<stop.entry_day||stop.last_eval>row.expectedLatestSession)
+    throw Error('OPEN_POSITION_IDENTITY_OR_EVALUATION_MISMATCH:'+symbol);
    const bars=row.bars.filter(b=>validDay(b.day)&&b.day<=businessDay&&(!stop.last_eval||b.day>stop.last_eval))
     .sort((a,b)=>a.day.localeCompare(b.day));
    for(const bar of bars){
@@ -307,9 +314,11 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
      if(!budget.eligible){
       noFillReasons.push({symbol:row.symbol,reason:budget.reason});continue;
      }
+     const terms=openingTerms({cash:unreserved,reference:candidate.quotePrice,stop:candidate.stop,fee,fractional:fractionsEnabled()});
+     if(!terms){noFillReasons.push({symbol:row.symbol,reason:'INVALID_OPENING_LIMIT'});continue;}
      unreserved=budget.cashRemaining;
      pending.push({symbol:row.symbol,iid:row.instrumentId,mic:row.mic,
-      session:session.day,openAt:session.openAt,signalDay,stop:candidate.stop,
+      session:session.day,openAt:session.openAt,signalDay,stop:candidate.stop,terms,
       quantity:budget.quantity,asOf:scan.asOf,reference:candidate.quotePrice,
       expiresOn:publicationDay(session.day),plannedLoss:budget.maxPlannedLoss});
      noFillReasons.push({symbol:row.symbol,reason:'PENDING_VERIFIED_NEXT_OPEN'});continue;
@@ -329,7 +338,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     const quantity=previousOrder.quantity;
     if(!Number.isFinite(quantity)||!Number.isSafeInteger(Math.round(quantity*1e6))||
        round(quantity)!==quantity||quantity<=0||(!fractionsEnabled()&&!Number.isInteger(quantity))||
-       sizing.quantity<quantity){
+       sizing.quantity<quantity||!acceptsOpening(previousOrder,price,fee,fractionsEnabled())){
      noFillReasons.push({symbol:candidate.symbol,reason:'PENDING_SIZE_CHANGED',allowedQuantity:sizing.quantity,
       reservedQuantity:quantity,plannedLoss:quantity*(price-sizing.stopFill)+2*fee});continue;
     }
@@ -349,7 +358,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
     orderCount++;buys.push({symbol:candidate.symbol,orderId:order.rows[0].id,qty:quantity,
      price,fillDay:firstAfter.day,signalDay,stop,quality:row.qualityStatus,
      executionModel:'DELAYED_EOD_OPEN_SIMULATION',recordedBusinessDay:businessDay,
-     asOf:scan.asOf,committedAt:recorded.finished_at,openAt:session.openAt,
+     asOf:scan.asOf,committedAt:recorded.finished_at,openAt:session.openAt,terms:previousOrder.terms,
      firstAvailableAt:firstAfter.firstAvailableAt,observedAt:firstAfter.observedAt,
      reference:firstAfter.open,fee,slippage:quantity*(price-firstAfter.open),
      plannedLoss:quantity*(price-sizing.stopFill)+2*fee,
@@ -424,7 +433,7 @@ export async function executeMkdPaperCycle(client,{businessDay,scan,enabled=fals
    noFillReasons,
    blocked:screened.candidates.filter(x=>!x.eligible).map(x=>({symbol:x.symbol,reasons:x.reasons})),
    executionAuthorized:false,brokerCalls:0};
-  await db.query(`UPDATE mkd_paper_cycle_runs SET status='SUCCESS',finished_at=now(),order_count=$2,
+  await db.query(`UPDATE mkd_paper_cycle_runs SET status='SUCCESS',finished_at=clock_timestamp(),order_count=$2,
    details=$3::jsonb WHERE business_day=$1`,[businessDay,orderCount,JSON.stringify(details)]);
   await db.query('COMMIT');
   return {status:'SUCCESS',businessDay,orderCount,cash:ledger.cash,equity:finalEquity,
