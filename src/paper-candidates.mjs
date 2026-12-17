@@ -1,4 +1,5 @@
-import {sizePaperPosition} from './paper-risk.mjs';
+import {sizeOpening} from './paper-opening.mjs';
+import {fractionsEnabled} from './paper-risk.mjs';
 
 const parseDay=day=>typeof day==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(day)&&
  Number.isFinite(Date.parse(day+'T12:00:00Z'))&&
@@ -10,13 +11,24 @@ const weeksMonday=day=>{
 };
 export const PAPER_FEE=0.50;
 /**
+ * Temporary PAPER entry exclusions for the four MKD instruments with
+ * incomplete exchange-session history. The rows remain visible in research
+ * and in MKD; this policy only prevents new Weinstein PAPER entries.
+ */
+export const PAPER_ENTRY_EXCLUSIONS=Object.freeze({
+ 'CSG.AS':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'FDXF':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'HONA':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY',
+ 'TPEIR.AT':'TEMPORARILY_EXCLUDED_INCOMPLETE_MKD_HISTORY'
+});
+/**
  * Safe, explainable, read-only screening of CURRENT-week paper candidates.
  * Current month's/previous historical signals must not turn into new orders.
- * No price extrapolation, fractional share, automatic order, FX inference.
+ * No price extrapolation, automatic order or FX inference. Fractions require explicit opt-in.
  */
 export function screenPaperCandidates(scanner,dashboard,{
  asOf=new Date().toISOString().slice(0,10),benchmarkDay=null,fee=PAPER_FEE,
- useMicCalendar=false,expectedBenchmarkDay=null
+ useMicCalendar=false,expectedBenchmarkDay=null,openingReferences=new Map()
 }={}){
  if(!parseDay(asOf)||!Array.isArray(scanner?.results)||
   !Number.isFinite(dashboard?.cash)||dashboard.cash<0||!Number.isFinite(dashboard?.equity)||dashboard.equity<=0||
@@ -51,6 +63,9 @@ export function screenPaperCandidates(scanner,dashboard,{
  const candidates=scanner.results.filter(x=>x?.currency==='EUR')
  .map(x=>{
   const reasons=[];
+  const paperExclusionReason=typeof x?.symbol==='string'
+   ?PAPER_ENTRY_EXCLUSIONS[x.symbol]??null:null;
+  if(paperExclusionReason)reasons.push(paperExclusionReason);
   if(scanner.mode==='RESEARCH_ONLY'||scanner.paperEligible===false||x.paperEligible===false)
    reasons.push('RESEARCH_ONLY_DATA');
   if(typeof x.symbol!=='string'||!x.symbol||counts.get(x.symbol)!==1)
@@ -72,8 +87,8 @@ export function screenPaperCandidates(scanner,dashboard,{
   const price=Number.isFinite(last?.close)?last.close:NaN;
   if(!Number.isFinite(price)||price<=0)reasons.push('INVALID_QUOTE_PRICE');
   const stop=Number(x.supportCandidate);
-  const allocation=reasons.length===0?sizePaperPosition({
-   cash:available,entry:price,stop,fee,riskFraction:0.01,maxAllocationFraction:0.25
+  const allocation=reasons.length===0?sizeOpening({fractional:fractionsEnabled(),
+   cash:available,reference:openingReferences.get(x.symbol)??price,stop,fee
   }):null;
   if(allocation&&!allocation.eligible)reasons.push(allocation.reason);
   return {id:x.id,symbol:x.symbol,name:x.name,currency:'EUR',
@@ -82,6 +97,7 @@ export function screenPaperCandidates(scanner,dashboard,{
    relativeStrength:x.relativeStrength??null,volumeRatio:x.volumeRatio??null,
    watchScore:x.watchScore??null,quantity:reasons.length?0:(allocation?.quantity??0),
    maxPlannedLoss:reasons.length?null:allocation.maxPlannedLoss,
+   excludedFromPaper:paperExclusionReason!==null,paperExclusionReason,
    fee,eligible:reasons.length===0,
    orderAllowed:reasons.length===0&&orderWindowOpen,
    orderReasons:!orderWindowOpen?['MARKET_CLOSED_WEEKEND']:[],reasons};
@@ -99,7 +115,8 @@ export function screenPaperCandidates(scanner,dashboard,{
    'No FX conversion: USD stocks cannot be bought before reliable historical rates exist.',
    'Without a phase-2 breakout confirmed in the immediately preceding completed week, no purchase.',
    'The 1% stop risk is theoretical and may be exceeded by gaps or execution differences.'
-  ]};
+  ],paperUniverseExclusions:Object.entries(PAPER_ENTRY_EXCLUSIONS)
+   .map(([symbol,reason])=>({symbol,reason}))};
 }
 
 /**

@@ -2,44 +2,63 @@
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
 type Signal={id:number;symbol:string;name:string;currency:string;status:string;last:{day:string;close:number}|null};
-type Position={id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
-type Order={id:number;symbol:string;side:string;qty:number;price:number;fee:number;created_at:string};
+type Position={unrealizedPnl?:number;residualRisk?:number;stopFill?:number;stopNetPnl?:number;estimatedExitFee?:number;marketValue?:number;closePrecision?:string;sourceClose?:string|null;id:number;symbol:string;name:string;qty:number;avg:number;last:number|null;quoteDate:string|null;stop:number|null;alert:string};
+type Order={id:number;stop?:string|null;symbol:string;side:string;qty:number;price:number;fee:number;created_at:string};
 type MkdPaperCycle={business_day:string;status:string;order_count:number;details:Record<string,unknown>;
  cash_eur:number|null;market_value_eur:number|null;equity_eur:number|null;data_mode:string|null;
  quality_status:string|null;certified:boolean|null;providers:string[];executionAuthorized:false;brokerCalls:0;
  paperOnly:true;paperEnabled:boolean;marks:{symbol:string;quantity:number;close:number;session_day:string;
   quality_status:string;provider:string|null;revision:number|null;published_at:string|null;
   first_available_at:string|null;observed_at:string|null}[];
- events:{side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
+ events:{decision_at:string|null;price_at:string|null;received_at:string;booked_at:string;validation_as_of:string|null;
+  reference_price:number|null;price_limit:number|null;opening_policy:string|null;exit_reason:string|null;realized_net_pnl:number|null;order_id:string;mic:string;quantity:number;price:number;stop:number|null;fee:number;planned_loss_eur:number|null;slippage_eur:number|null;
+  side:string;symbol:string;signal_day:string|null;fill_day:string;quality_status:string;
   data_mode:string;certified:boolean;provider:string;revision:number;published_at:string;
-  first_available_at:string;observed_at:string;warning:string|null}[]};
+  first_available_at:string;observed_at:string;created_at:string;warning:string|null}[]};
 type UniverseBatch={id:string;name:string;symbols:string[];instruments:{symbol:string;name:string;bars:number;last_day:string|null}[]};
 type Scan={id:number|string;symbol:string;name:string;currency?:string;signal:string;stage?:string;stageRank?:number;setupScore?:number;watchScore?:number|null;watchStatus?:string;provisional?:boolean;currentResistance?:number|null;distanceToResistancePct?:number|null;watchReasons?:string[];reasons?:string[];distanceFromMaPct?:number;resistanceDistancePct?:number;maSlope6Pct?:number;priorDeclinePct?:number;eligible:boolean;last:{day:string;close:number}|null;ma30?:number;volumeRatio?:number;relativeStrength?:number;priorHigh?:number;source?:string;provider?:string|null;providerAvailable?:boolean;qualityStatus?:string;coverage?:{barCount:number;firstDay:string|null;lastDay:string|null};exclusionReason?:string;paperEligible?:boolean};
-type ScanSummary={mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
-type PortfolioBacktest={initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
-type PaperCandidate={id:number;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[]};
-type PaperCandidates={mode:string;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string;candidates:PaperCandidate[];limitations:string[]};
+type ScanSummary={persisted?:boolean;finishedAt?:string;businessDay?:string;unavailable?:string;checkedInstruments?:number;mode?:string;source?:string;asOf?:string;start?:string;end?:string;counts?:{total:number;eligible:number;excluded:number;byReason:Record<string,number>};benchmarks?:Record<string,{symbol:string;qualityStatus:string;latest:string|null;barCount:number;error:string|null}>};
+type WindowStats={weeks:number;warmupWeeks:number;available:boolean;returnPct:number;grossReturnPct:number;costDragPct:number;benchmarkPct:number|null;annualizedPct:number|null;
+ maxDrawdownPct:number;sharpe:number|null;sortino:number|null;profitFactor:number|null;executions:number;winRatePct:number|null;
+ averageHoldingWeeks:number|null;exposurePct:number;turnoverPct:number;fees:number;slippage:number};
+const displayMetric=(v:number|null)=>v==null?'—':v.toLocaleString('fr-FR',{maximumFractionDigits:2});
+type PortfolioBacktest={windows?:WindowStats[];initialCash:number;finalCash:number;finalEquity:number;returnPct:number;tradeCount:number;maxDrawdownPct:number;winRatePct:number|null;holdWeeks:number;symbolsAnalyzed:number;equityCurve:{week:string;cash:number;equity:number;openPositions:number}[];trades:{symbol:string;signalWeek:string;entryWeek:string;exitWeek:string;quantity:number;pnl:number;exitReason:string}[];skipped:{symbol:string;week?:string;reason:string}[];positionsOpen:string[];periods:{name:string;from:string|null;to:string|null;weeks:number;returnPct:number|null;trades:number}[];assumptions:string[]};
+type PaperCandidate={id:number|string;symbol:string;name:string;signal:string;signalWeek:string|null;quoteDay:string|null;quotePrice:number|null;stop:number|null;relativeStrength:number|null;volumeRatio:number|null;quantity:number;maxPlannedLoss:number|null;fee:number;eligible:boolean;orderAllowed:boolean;orderReasons:string[];reasons:string[];executionStatus?:string;executionReason?:string|null};
+type PaperCandidates={mode:string;source?:string;automatic?:boolean;status?:string;businessDay?:string|null;dataMode?:string|null;certified?:boolean;warning?:string|null;paperEnabled?:boolean;executionAuthorized?:false;reportComplete?:boolean;reportBlockReason?:string|null;screened?:number;orderCount?:number;asOf:string;benchmarkDay:string|null;benchmarkFresh:boolean;eligibleCount:number;cash:number;positionsOpen:number;orderWindowOpen:boolean;weekendResearchOnly:boolean;signalWeekExpected:string|null;candidates:PaperCandidate[];limitations:string[];blockReasons?:string[];noFillReasons?:{symbol?:string;reason:string}[]};
 type IndexCoverage={status:string;priorFriday?:string;indices:{index_code:string;snapshot_day:string;constituents:number;with_history:number;with_three_years:number;with_friday_close:number;fridayCoveragePct:number;readyForWeekendReview:boolean;currencies:Record<string,number>}[]};
 type MarketStatus={source:string;dataState:string;latestDay:string|null;scheduler:{active:boolean;state:'ACTIVE'|'ABSENT'};activeJobCount:number;staleRunningRecordCount:number;coverage:{instruments:number;with_history:number;needing_history:number;recent:number;latest_day:string|null};jobs:{job_type:string;business_day:string;status:string;presentedStatus:string;succeeded_symbols:number;failed_symbols:number;attempted_symbols:number;message:string|null;started_at:string;finished_at:string|null}[];schedule:{timezone:string;eur:string;usd:string}};
-type Dashboard={mode:string;initial:number;cash:number;equity:number;signals:Signal[];positions:Position[];orders:Order[];mkdPaperCycle:MkdPaperCycle|null;error?:string};
+type Dashboard={mode:string;initial:number;cash:number;equity:number|null;valuationStatus:string;signals:Signal[];positions:Position[];orders:Order[];mkdPaperCycle:MkdPaperCycle|null;error?:string};
+const parisTime=(v:string|null)=>v?new Date(v).toLocaleString('fr-FR',{timeZone:'Europe/Paris',dateStyle:'short',timeStyle:'medium'}):'non documenté';
 const euro=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+const six=(n:number|null|undefined)=>n==null?'—':n.toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6});
+const exactEuro=(n:number|null|undefined)=>n==null?'—':six(n)+' €';
+const markPrice=(p:Position)=>p.last==null?'—':p.sourceClose?p.sourceClose.replace('.',',')+' €':exactEuro(p.last);
+
 export default function Home(){
  const [tab,setTab]=useState(0),[data,setData]=useState<Dashboard|null>(null),[scans,setScans]=useState<Scan[]>([]),[scanSummary,setScanSummary]=useState<ScanSummary|null>(null),[token,setToken]=useState(''),[message,setMessage]=useState('');
  const [paperCandidates,setPaperCandidates]=useState<PaperCandidates|null>(null),[paperError,setPaperError]=useState(''),[paperBusy,setPaperBusy]=useState(false),[paperOrderBusy,setPaperOrderBusy]=useState(false);
  const [marketStatus,setMarketStatus]=useState<MarketStatus|null>(null);
  const [indexCoverage,setIndexCoverage]=useState<IndexCoverage|null>(null);
+ const [lot,setLot]=useState("actuel-fraction");
+ const [latest,setLatest]=useState('');
+ const [researchSource,setResearchSource]=useState('');
  const [portfolioHorizon,setPortfolioHorizon]=useState(12),[portfolioBacktest,setPortfolioBacktest]=useState<PortfolioBacktest|null>(null),[portfolioBacktestError,setPortfolioBacktestError]=useState(''),[portfolioBusy,setPortfolioBusy]=useState(false);
  const [syncBusy,setSyncBusy]=useState(false),[batches,setBatches]=useState<UniverseBatch[]>([]),[batchIndex,setBatchIndex]=useState(0),[screenView,setScreenView]=useState<'TOP'|'PHASE2'|'PHASE1'|'OTHER'|'MISSING'>('TOP');
- async function load(){try{
-  const [r,s,u]=await Promise.all([
-    fetch('/api/dashboard',{cache:'no-store'}),
-    fetch('/api/scanner',{cache:'no-store'}),
-    fetch('/api/universe',{cache:'no-store'})
+ async function load(){
+  const get=async(path:string)=>{
+   const response=await fetch(path,{cache:'no-store'});
+   if(!response.ok)throw Error('API indisponible');
+   return response.json();
+  };
+  await Promise.all([
+   get('/api/dashboard').then(setData).catch(()=>{setData(null);setMessage('Portefeuille indisponible')}),
+   get('/api/scanner?snapshot=latest').then(scanned=>{
+    setScans(Array.isArray(scanned.results)?scanned.results:[]);setScanSummary(scanned);
+   }).catch(()=>{setScanSummary(null);setScans([]);setMessage('Scanner indisponible')}),
+   get('/api/universe').then(u=>setBatches(Array.isArray(u.batches)?u.batches:[]))
+    .catch(()=>setBatches([]))
   ]);
-  const [j,scanned,universe]=await Promise.all([r.json(),s.json(),u.json()]);
-  setData(j);setScans(Array.isArray(scanned.results)?scanned.results:[]);setScanSummary(scanned);
-  setBatches(Array.isArray(universe.batches)?universe.batches:[]);
- }catch{setMessage('API indisponible')}}
+ }
  async function loadPaperCandidates(){
   setPaperBusy(true);setPaperError('');
   try{
@@ -51,6 +70,7 @@ export default function Home(){
   finally{setPaperBusy(false)}
  }
  async function buyPaper(x:PaperCandidate){
+  if(paperCandidates?.source==='MKD_PAPER')return;
   if(!x.eligible||!x.orderAllowed||x.quantity<1||paperOrderBusy)return;
   if(!confirm('Confirmer un achat FICTIF de '+x.quantity+' × '+x.symbol+
    ' au dernier cours enregistré du '+x.quoteDay+' ('+euro(x.quotePrice)+
@@ -113,12 +133,14 @@ export default function Home(){
   }catch(e){setMessage('Import partiel : '+ok+' / '+batches.length+' lots terminés. '+String(e))}
   finally{setSyncBusy(false);await load();await loadPaperCandidates()}
  }
- async function loadPortfolioBacktest(weeks=portfolioHorizon){
+ async function loadPortfolioBacktest(weeks=portfolioHorizon,mode=lot){
   setPortfolioBusy(true);setPortfolioBacktestError('');
   try{
-   const response=await fetch('/api/portfolio-backtest?weeks='+weeks,{cache:'no-store'});
+   const response=await fetch(mode.startsWith('actuel-')?'/api/portfolio-backtest?mode='+mode.slice(7)+'&weeks='+weeks:'/api/portfolio-archive?mode='+mode+'&weeks='+weeks,{cache:'no-store'});
    const data=await response.json();
-   if(!response.ok)throw Error(data.error||'Simulation portefeuille indisponible');
+   if(!response.ok)throw Error(data.error==='EUR benchmark stale'?'EXSA.DE est périmé dans la base locale. Les archives restent consultables.':data.error||'Simulation portefeuille indisponible');
+   if(mode.startsWith('actuel-')){if(!data.historicalOnly||data.executionAuthorized!==false||data.mode!==mode.slice(7))throw Error('Simulation invalide');setLatest(data.latest);setResearchSource(data.source==='MKD'?(data.supplement?'MKD_FT':'MKD'):'LOCAL')}
+   else if((!data.historicalOnly||data.asOf!=='2026-11-13'||data.mode!==mode||data.executionAuthorized!==false))throw Error('Archive invalide');
    setPortfolioBacktest(data.result);
   }catch(e){setPortfolioBacktest(null);setPortfolioBacktestError(String(e))}
   finally{setPortfolioBusy(false)}
@@ -146,24 +168,67 @@ export default function Home(){
   {message&&<div className="notice" role="status">{message}</div>}
   {data?.error&&<div className="notice" role="alert">PostgreSQL indisponible : {data.error}</div>}
   {scanSummary?.source==='MKD_VERSIONED_READ_ONLY'&&<div className="notice" role="status">
-   Scanner MKD en lecture seule · {scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.counts?.excluded??scans.length} exclus de PAPER · fenêtre {scanSummary.start} → {scanSummary.end} · observé au {scanSummary.asOf}.
-   Les observations staged sans fournisseur, published_at, disponibilité, révision, identité courante et calendrier MIC restent bloquées. Aucun ordre réel n’est possible.
+   {scanSummary.unavailable?<strong>Scanner MKD indisponible · {scanSummary.businessDay} · {scanSummary.unavailable}</strong>:<>
+    <strong>Dernier scan MKD enregistré · {scanSummary.businessDay}</strong> · terminé le {scanSummary.finishedAt&&new Date(scanSummary.finishedAt).toLocaleString('fr-FR',{timeZone:'Europe/Paris'})} à Paris.
+    <p>{scanSummary.counts?.total??scans.length} instruments analysés · {scanSummary.checkedInstruments} contrôlés pour la fraîcheur · {scanSummary.counts?.excluded??scans.length} non qualifiés en recherche.</p>
+    <p>La sélection PAPER utilise un cycle distinct. Actualiser relit le rapport enregistré sans relancer les calculs.</p>
+   </>}
    <small>{Object.entries(scanSummary.benchmarks??{}).map(([currency,b])=>`${currency}: ${b.symbol} ${b.qualityStatus}, dernière séance ${b.latest??'absente'} (${b.barCount} barres)`).join(' · ')}</small>
   </div>}
+  {data&&data.equity===null&&<div className="notice" role="alert">Valorisation indisponible · {data.valuationStatus}. Les positions restent affichées sans cours de substitution.</div>}
   {data?.mkdPaperCycle&&<div className="notice" role="status">
    <strong>Orchestration PAPER MKD · {data.mkdPaperCycle.status}</strong>
    <p>{data.mkdPaperCycle.business_day} · {data.mkdPaperCycle.order_count} ordre(s) fictif(s) · liquidités {euro(data.mkdPaperCycle.cash_eur)} · valorisation {euro(data.mkdPaperCycle.equity_eur)} · activation explicite {data.mkdPaperCycle.paperEnabled?'oui':'non'} · exécution réelle interdite.</p>
    {(data.mkdPaperCycle.quality_status==='staged_unverified'||data.mkdPaperCycle.details.dataMode==='MKD_STAGED_PAPER')&&<p><strong>staged_unverified — simulation PAPER uniquement, non certifiée.</strong> Le statut de MarketDataHub n’a pas été modifié.</p>}
    {!data.mkdPaperCycle.certified&&data.mkdPaperCycle.status==='SUCCESS'&&<p>Résultats simulés avec données non certifiées; ils ne sont pas mélangés à un backtest certifié.</p>}
    {Array.isArray(data.mkdPaperCycle.details?.reasons)&&<p>Blocages : {(data.mkdPaperCycle.details.reasons as string[]).join(' · ')}</p>}
+   {Array.isArray(data.mkdPaperCycle.details.pending)&&data.mkdPaperCycle.details.pending.map(p=>
+    <p key={p.symbol}><strong>{p.symbol} · intention en attente</strong> · {p.mic} · séance du {p.session} · {p.quantity} titre(s) réservés · stop {euro(p.stop)}. Aucune exécution confirmée. Le cours d’ouverture, la provenance et le risque restent à vérifier. La simulation utilise l’ouverture de la séance terminée après publication. Aucun constat en temps réel.</p>)}
+   {Array.isArray(data.mkdPaperCycle.details.intents)&&data.mkdPaperCycle.details.intents.filter(p=>p.status!=='PENDING').map(p=>
+    <p key={p.symbol+'-'+p.session}><strong>{p.symbol} · {p.status==='EXECUTED'?'exécution simulée différée':p.status==='CANCELLED'?'intention annulée':p.status==='EXPIRED'?'intention expirée':'intention invalidée'}</strong> · séance du {p.session} · {p.reason??('ordre '+p.orderId)}</p>)}
    {data.mkdPaperCycle.marks.length>0&&<small>Marquage : {data.mkdPaperCycle.marks.map(x=>`${x.symbol} ${x.quality_status} (${x.session_day}, ${x.provider??'provider absent'}, rev. ${x.revision??'absente'}, publié ${x.published_at??'absent'}, observé ${x.observed_at??'absent'})`).join(' · ')}</small>}
-   {data.mkdPaperCycle.events.length>0&&<small>Transactions : {data.mkdPaperCycle.events.map(x=>`${x.side} ${x.symbol} ${x.quality_status}, signal ${x.signal_day??'gestion'}, fill ${x.fill_day}, ${x.provider} rev. ${x.revision}, observé ${x.observed_at}${x.warning?` — ${x.warning}`:''}`).join(' · ')}</small>}
+   {data.mkdPaperCycle.events.map((x,i)=><details className="paper-execution" key={x.order_id} open={i===0}>
+    <summary>{x.symbol} · {x.side==='BUY'?'Achat':'Vente'} PAPER · {six(x.quantity)} titre(s) à {exactEuro(x.price)}</summary>
+    <dl>
+     <div><dt>Frais de cet ordre</dt><dd>{euro(x.fee)}</dd></div>
+     <div><dt>Glissement inclus</dt><dd>{exactEuro(x.slippage_eur)}</dd></div>
+     <div><dt>Stop à l’exécution</dt><dd>{exactEuro(x.stop)}</dd></div>
+     {x.side==='BUY'&&<div><dt>Risque théorique initial</dt><dd>{exactEuro(x.planned_loss_eur)}</dd></div>}
+    </dl>
+    {x.side==='BUY'&&x.planned_loss_eur!=null&&<small>Frais aller-retour et glissements inclus. Un écart à l’ouverture peut dépasser ce risque.</small>}
+    <small>Signal du {x.signal_day??'cycle de gestion'} · séance de référence du {x.fill_day} · {x.mic} · {x.provider} révision {x.revision} · {x.quality_status}.</small>
+    {x.side==='BUY'?<>
+     <p>Simulation expérimentale différée · heures de Paris</p>
+     <dl>
+      <div><dt>Décision · intention</dt><dd>{parisTime(x.decision_at)}</dd></div>
+      <div><dt>Prix · ouverture historique</dt><dd>{parisTime(x.price_at)}</dd></div>
+      <div><dt>Réception MKD</dt><dd>{parisTime(x.received_at)}</dd></div>
+      <div><dt>Comptabilisation</dt><dd>{parisTime(x.booked_at)}</dd></div>
+     </dl>
+     <p>Ouverture de référence {x.reference_price==null?'non documentée':String(x.reference_price).replace('.',',')+' €'}. Coupure de validation du {parisTime(x.validation_as_of)}.</p>
+     <small>Ce prix historique sert à simuler une intention antérieure. Il ne prouve aucune possibilité d’achat à ce cours lors de la réception ou de la comptabilisation.</small>
+     <small>{x.opening_policy?'Plafond fixé avant ouverture, glissement inclus '+exactEuro(x.price_limit):'Aucun plafond de prix archivé avant ouverture. Le contrôle a posteriori peut favoriser les ouvertures moins chères.'}</small>
+    </>:<p>Sortie simulée · {x.exit_reason} · reçu {parisTime(x.received_at)} · comptabilisé {parisTime(x.booked_at)} à Paris · net {exactEuro(x.realized_net_pnl)}</p>}
+    <small>Publication {x.published_at} · première disponibilité {x.first_available_at}</small>
+    {x.warning&&<small>{x.warning}</small>}
+   </details>)}
   </div>}
+  {data?.positions.filter(p=>p.marketValue!=null).map(p=><section key={p.symbol} className="paper-execution">
+   <strong>{p.symbol} · dernière séance valorisée du {p.quoteDate}</strong>
+   <dl>
+    <div><dt>Résultat latent après frais d’achat</dt><dd>{exactEuro(p.unrealizedPnl)}</dd></div>
+    <div><dt>Stop actuel</dt><dd>{exactEuro(p.stop)}</dd></div>
+    <div><dt>Sortie au stop après glissement</dt><dd>{exactEuro(p.stopFill)}</dd></div>
+    <div><dt>Risque résiduel depuis la valorisation</dt><dd>{exactEuro(p.residualRisk)}</dd></div>
+    <div><dt>Résultat net au stop</dt><dd>{exactEuro(p.stopNetPnl)}</dd></div>
+   </dl>
+   <small>Simulation sur bougies journalières terminées, hors écart d’ouverture. Si le plus bas atteint le stop, vente totale au stop ou à l’ouverture si elle est inférieure. Glissement de 0,1 % et frais de sortie de {euro(p.estimatedExitFee)} inclus. Un relèvement ne prend effet qu’à la séance suivante.</small>
+  </section>)}
   <div className="cards"><article><small>Capital initial fictif</small><h2>{euro(data?.initial)}</h2></article><article><small>Liquidités paper</small><h2>{euro(data?.cash)}</h2></article><article><small>Valorisation indicative</small><h2>{euro(data?.equity)}</h2></article></div>
-  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection prioritaire des entrées confirmées en phase 2 et, en anticipation, des bases de fin de phase 1. Une fin de phase 1 n'est pas un signal d'achat. Le cycle PAPER automatique reste désactivé tant que les contrôles d’identité, de provenance, de séance et de fraîcheur ne sont pas tous satisfaits; aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
+  {tab===0?<section><h2>Trades du matin</h2><p className="muted">Détection Weinstein des entrées confirmées en phase 2 et suivi des bases de fin de phase 1; une base n’est pas un signal d’achat. Les ordres PAPER sont produits uniquement par le cycle automatique après validation des contrôles d’identité, provenance, séance, fraîcheur et risque. Aucune exécution réelle n’est possible.</p><div className="table" style={{padding:16,marginBottom:16}}>
     <h3>Univers de surveillance — {scanSummary?.counts?.total??marketStatus?.coverage.instruments??'—'} instruments</h3>
     <p className="muted">{scanSummary?.source==='MKD_VERSIONED_READ_ONLY'?'Scanner raccordé aux endpoints MKD versionnés en lecture seule. La couverture, la qualité et les exclusions apparaissent dans le tableau. La source MKD observée n’autorise pas d’ordre tant que sa provenance reste incomplète.':'Collecte quotidienne et surveillance selon les sources gratuites configurées. Aucun compte de courtage.'}</p>
-    {scanSummary?.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
+    {scanSummary&&scanSummary.source!=='MKD_VERSIONED_READ_ONLY'&&<><label>Lot à synchroniser
       <select value={batchIndex} onChange={e=>setBatchIndex(Number(e.target.value))} style={{margin:10,padding:8}}>
        {batches.map((b,i)=><option key={b.id} value={i}>{b.name} ({b.symbols.length} titres)</option>)}
       </select>
@@ -209,10 +274,18 @@ export default function Home(){
     <div className="chart-toolbar">
      <div><h3>Propositions d'achats fictifs — sélection quotidienne</h3>
       <small>Uniquement cassures de phase 2 confirmées pendant la dernière semaine terminée. Cours affichés = dernière clôture enregistrée, pas un prix en direct.</small></div>
-     <button disabled={paperBusy||paperOrderBusy} onClick={()=>void loadPaperCandidates()}>{paperBusy?'Analyse en cours…':'Recalculer les candidats'}</button>
+     <button disabled={paperBusy||paperOrderBusy} onClick={()=>void loadPaperCandidates()}>{paperBusy?'Lecture en cours…':paperCandidates?.source==='MKD_PAPER'?'Actualiser le rapport PAPER':'Recalculer les candidats'}</button>
     </div>
     {paperError&&<div className="notice" role="alert">{paperError}</div>}
     {paperCandidates&&<>
+     {paperCandidates.source==='MKD_PAPER'&&<div className="notice" role="status">
+      <strong>Rapport du cycle automatique MKD · {paperCandidates.status} · {paperCandidates.businessDay??'aucun cycle'}</strong>
+      <p>{paperCandidates.screened??0} instruments examinés · {paperCandidates.eligibleCount} candidats PAPER · {paperCandidates.orderCount??0} ordre(s) fictif(s) · données {paperCandidates.dataMode??'indisponibles'} · données certifiées: {paperCandidates.certified?'oui':'non'}.</p>
+      {paperCandidates.warning&&<p><strong>{paperCandidates.warning}</strong></p>}
+      {!paperCandidates.paperEnabled&&<p>Le cycle automatique est désactivé par sa configuration de sécurité.</p>}
+      {!paperCandidates.reportComplete&&<p>Détails des candidats absents de ce cycle historique; le prochain cycle les enregistrera avec leurs motifs et décisions.</p>}
+      {paperCandidates.blockReasons?.length? <p>Blocages du cycle: {paperCandidates.blockReasons.join(' · ')}</p>:null}
+     </div>}
      <p className="muted">Signal recherché : semaine du {paperCandidates.signalWeekExpected} · Benchmark : {paperCandidates.benchmarkDay??'absent'} · Liquidités PAPER : {euro(paperCandidates.cash)} · Positions : {paperCandidates.positionsOpen}/4</p>
      <p><strong>{paperCandidates.eligibleCount===0?'Aucun signal d’achat confirmé':paperCandidates.eligibleCount+' configuration(s) confirmée(s)'}</strong></p>
      <div className="table"><table><thead><tr><th>Action</th><th>Signal</th><th>Dernière clôture</th><th>Stop théorique</th><th>Quantité</th><th>Risque estimé</th><th>Décision</th></tr></thead><tbody>
@@ -220,7 +293,7 @@ export default function Home(){
        <td><Link href={'/instrument/'+encodeURIComponent(x.symbol)}>{x.name} ({x.symbol})</Link></td>
        <td>{x.signalWeek}</td><td>{x.quoteDay} · {euro(x.quotePrice)}</td><td>{euro(x.stop)}</td>
        <td>{x.quantity}</td><td>{euro(x.maxPlannedLoss)}</td>
-       <td>{x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
+       <td>{paperCandidates.source==='MKD_PAPER'?<span>{x.executionReason==='PENDING_VERIFIED_NEXT_OPEN'?'Intention en attente':x.executionReason||x.executionStatus||'Évalué par le prochain cycle'}</span>:x.orderAllowed?<button disabled={paperBusy||paperOrderBusy} onClick={()=>void buyPaper(x)}>Acheter fictivement</button>:<span>Analyse week-end — ordre fermé</span>}</td>
       </tr>)}
       {paperCandidates.weekendResearchOnly&&<tr><td colSpan={7}>Revue du samedi/dimanche : aucun achat PAPER avant la prochaine séance.</td></tr>}
       {paperCandidates.eligibleCount===0&&<tr><td colSpan={7}>Aucun achat : attendre une cassure confirmée ou corriger les données absentes.</td></tr>}
@@ -228,12 +301,12 @@ export default function Home(){
      <details style={{marginTop:14}}><summary>Pourquoi certaines valeurs sont écartées ?</summary>
       <div className="table"><table><thead><tr><th>Valeur</th><th>Motifs de refus</th></tr></thead><tbody>
        {paperCandidates.candidates.filter(x=>!x.eligible).map(x=><tr key={x.symbol}>
-        <td>{x.symbol}</td><td>{x.reasons.join(' · ')||'—'}</td>
+       <td>{x.symbol}</td><td>{x.executionReason??(x.reasons.join(' · ')||'—')}</td>
        </tr>)}
       </tbody></table></div>
      </details>
     </>}
-    <p className="muted">Une confirmation est obligatoire. Le prix fictif est basé sur une clôture connue et peut différer du prix d'ouverture suivant. Aucun courtier connecté ; le risque réel pourrait dépasser le stop en cas de gap.</p>
+    <p className="muted">{paperCandidates?.source==='MKD_PAPER'?'Cette page présente le résultat du cycle automatique en lecture seule; aucune action manuelle ne peut créer un ordre.':'Les achats fictifs manuels exigent une confirmation et utilisent le dernier cours enregistré. Aucun courtier n’est connecté.'} Les gaps peuvent entraîner une perte supérieure au stop théorique.</p>
    </div>
    <div className="cards">
     <article><small>Entrées phase 2 confirmées</small><h2>{scans.filter(s=>s.signal==='PHASE2_BREAKOUT'&&s.eligible).length}</h2></article>
@@ -274,10 +347,12 @@ export default function Home(){
    <p className="muted">Classement indicatif sur semaines clôturées et benchmark de même devise. Le score de veille classe les configurations proches, sans représenter une probabilité ni autoriser un achat. Une cassure quotidienne en cours de semaine reste provisoire ; seule la clôture hebdomadaire peut confirmer la phase 2.</p>
    </section>:tab===2?<section>
     <h2>V4 · Backtesting portefeuille multi-actions</h2>
-    <p className="muted">Portefeuille fictif unique de 500 €, capital partagé entre les actions françaises importées. Signaux Weinstein hebdomadaires, entrée la semaine suivante, quatre positions maximum, frais et stops simulés. Aucune écriture en base et aucun ordre réel.</p>
+    {lot.startsWith('actuel-')?<p className="notice">Simulation historique · EXSA.DE {portfolioBusy||portfolioBacktestError?'':latest}. {researchSource==='MKD_FT'?'MKD · staged_unverified. Financial Times le 24 octobre 2025.':researchSource==='MKD'?'MKD · staged_unverified.':researchSource==='LOCAL'?'Historique local.':''} Composition rétrospective, opérations sur titres incomplètes. Hors PAPER.</p>:<p className="notice">Archive au 13 novembre 2026 · EXSA.DE. Le calcul courant exige un indice à jour. Séance du 24 octobre 2025 complétée avec le Financial Times. Univers reconstitué après les faits, opérations sur titres incomplètes. Résultats séparés du PAPER.</p>}
+    <div className="chart-toolbar"><strong>Quantité simulée</strong><div>{['actuel-fraction','actuel-entier','fraction','entier'].map(m=><button key={m} disabled={portfolioBusy} className={lot===m?'active':''} onClick={()=>{setLot(m);void loadPortfolioBacktest(portfolioHorizon,m)}}>{m==='fraction'?'Fractions · archive':m==='entier'?'Titres entiers · archive':m==='actuel-fraction'?'Fractions · courant':'Titres entiers · courant'}</button>)}</div></div>
+    <p className="muted">Portefeuille fictif unique de 500 €, capital partagé entre les valeurs en euros. Signaux Weinstein hebdomadaires, entrée la semaine suivante, quatre positions maximum, frais et stops simulés. Aucune écriture en base et aucun ordre réel.</p>
     <div className="chart-toolbar">
      <strong>Durée maximale de détention</strong>
-     <div>{[4,8,12,26].map(weeks=><button key={weeks} className={portfolioHorizon===weeks?'active':''} onClick={()=>{setPortfolioHorizon(weeks);void loadPortfolioBacktest(weeks)}}>{weeks} sem.</button>)}</div>
+     <div>{[4,8,12,26].map(weeks=><button disabled={portfolioBusy} key={weeks} className={portfolioHorizon===weeks?'active':''} onClick={()=>{setPortfolioHorizon(weeks);void loadPortfolioBacktest(weeks)}}>{weeks} sem.</button>)}</div>
     </div>
     {portfolioBusy?<p>Calcul en cours...</p>:portfolioBacktestError?<div className="notice" role="alert">{portfolioBacktestError}</div>:portfolioBacktest&&<>
       <div className="cards">
@@ -288,6 +363,14 @@ export default function Home(){
        <article><small>Taux de transactions gagnantes</small><h2>{portfolioBacktest.winRatePct==null?'—':portfolioBacktest.winRatePct.toFixed(1)+' %'}</h2></article>
        <article><small>Actions analysées</small><h2>{portfolioBacktest.symbolsAnalyzed}</h2></article>
       </div>
+      {portfolioBacktest.windows&&<>
+       <h3>Résultats sur les dernières semaines complètes</h3>
+       <p>Les fenêtres suivent le même portefeuille sans remise à zéro. Les semaines de préparation précèdent la première entrée possible et restent en liquidités. EXSA.DE est comparé en prix. Le brut conserve les mêmes quantités et réintègre les frais et le glissement de la période. L’écart est exprimé en points de rendement. Les simulations EUR ne comportent aucune conversion de devise.</p>
+       <div className="table"><table><thead><tr>{['Semaines','Brut %','Net %','Coûts (pts)','EXSA %','Annualisé %','Recul %','Sharpe','Sortino','Facteur de profit','Exécutions','Gagnants %','Détention (sem.)','Exposition %','Rotation %','Frais','Glissement'].map(h=><th key={h}>{h}</th>)}</tr></thead>
+       <tbody>{portfolioBacktest.windows.map(w=><tr key={w.weeks}><td>{w.weeks}{w.warmupWeeks>0&&<small>dont {w.warmupWeeks} de préparation</small>}</td>
+       {w.available?<>{[w.grossReturnPct,w.returnPct,w.costDragPct,w.benchmarkPct,w.annualizedPct,w.maxDrawdownPct,w.sharpe,w.sortino,w.profitFactor,w.executions,w.winRatePct,w.averageHoldingWeeks,w.exposurePct,w.turnoverPct].map((v,i)=><td key={i}>{displayMetric(v)}</td>)}<td>{euro(w.fees)}</td><td>{euro(w.slippage)}</td></>:<td colSpan={16}>Historique incomplet</td>}</tr>)}</tbody></table></div>
+       <small>Sharpe et Sortino annualisés à taux nul. Exposition moyenne en fin de semaine. Rotation cumulée des achats et ventes sur encours moyen. Les tirets signalent une mesure indisponible ou non définie.</small>
+      </>}
       <h3>Comparaison de trois périodes chronologiques</h3>
       <p className="muted">Découpage fixe 60 % / 20 % / 20 % du calendrier, sans réglage des paramètres : indicateurs descriptifs, pas validation statistique hors échantillon.</p>
       <div className="table"><table><thead><tr><th>Période</th><th>Du</th><th>Au</th><th>Semaines</th><th>Performance</th><th>Sorties</th></tr></thead>
@@ -308,7 +391,8 @@ export default function Home(){
     </>}
   </section>:
   <section><h2>Portefeuille</h2>
-  <div className="table"><table><thead><tr><th>Valeur</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Stop</th><th>Signal</th><th>Action</th></tr></thead><tbody>{data?.positions.length?data.positions.map(p=><tr key={p.id}><td>{p.name}<small>{p.symbol}</small></td><td>{p.qty}</td><td>{euro(p.avg)}</td><td>{euro(p.last)}</td><td>{euro(p.stop)}</td><td>{p.alert}</td><td><button disabled={p.last==null} onClick={()=>void order(p,'SELL')}>Vendre paper</button></td></tr>):<tr><td colSpan={7}>Aucune position ouverte</td></tr>}</tbody></table></div>
-  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Date</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{new Date(o.created_at).toLocaleString('fr-FR')}</td><td>{o.symbol}</td><td>{o.side}</td><td>{o.qty}</td><td>{euro(Number(o.price))}</td></tr>)}</tbody></table></div></section>}
+  <div className="table"><table><thead><tr><th>Valeur</th><th>Quantité</th><th>PRU</th><th>Cours</th><th>Valeur comptabilisée</th><th>Stop actuel</th><th>Signal</th><th>Action</th></tr></thead><tbody>{data?.positions.length?data.positions.map(p=><tr key={p.id}><td>{p.name}<small>{p.symbol}</small></td><td>{Number(p.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{exactEuro(p.avg)}</td><td>{markPrice(p)}<small>{p.quoteDate}</small>{p.closePrecision==='LEGACY_6DP'&&<small>Cours historique arrondi à six décimales</small>}</td><td>{exactEuro(p.marketValue)}</td><td>{exactEuro(p.stop)}</td><td>{p.alert}</td><td>{data.mkdPaperCycle?.paperEnabled?'Gestion automatique':<button disabled={p.last==null} onClick={()=>void order(p,'SELL')}>Vendre paper</button>}</td></tr>):<tr><td colSpan={8}>Aucune position ouverte</td></tr>}</tbody></table></div>
+  {data?.positions.some(p=>p.closePrecision==='LEGACY_6DP')&&<p className="notice">Le cours historique a été arrondi après le calcul de la valeur. La multiplication du cours affiché par la quantité peut donc différer du montant comptabilisé.</p>}
+  <h2>Historique paper</h2><div className="table"><table><thead><tr><th>Comptabilisation · Paris</th><th>Instrument</th><th>Opération</th><th>Quantité</th><th>Prix</th><th>Frais</th><th>Stop</th><th>Risque initial</th></tr></thead><tbody>{data?.orders.map(o=><tr key={o.id}><td>{parisTime(o.created_at)}</td><td>{o.symbol}</td><td>{o.side}</td><td>{Number(o.qty).toLocaleString('fr-FR',{minimumFractionDigits:6,maximumFractionDigits:6})}</td><td>{exactEuro(Number(o.price))}</td><td>{euro(Number(o.fee))}</td><td>{exactEuro(o.stop==null?null:Number(o.stop))}</td><td>{exactEuro(data.mkdPaperCycle?.events.find(e=>e.order_id===String(o.id))?.planned_loss_eur)}</td></tr>)}</tbody></table></div></section>}
  </main>;
 }

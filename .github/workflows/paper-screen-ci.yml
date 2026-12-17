@@ -1,6 +1,7 @@
 name: Weinstein PAPER safety
 on:
   push:
+    branches: [main]
     paths:
       - 'src/paper-candidates.mjs'
       - 'src/paper-risk.mjs'
@@ -12,6 +13,10 @@ on:
       - 'src/paper-risk.mjs'
       - 'tests/paper-candidates.test.js'
       - '.github/workflows/paper-screen-ci.yml'
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:

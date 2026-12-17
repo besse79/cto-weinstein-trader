@@ -24,3 +24,18 @@ test('reject quantities beyond safe integer precision',()=>{
  const r=sizePaperPosition({cash:500,entry:1e-20,stop:9e-21});
  assert.deepEqual(r,{eligible:false,reason:'UNSAFE_QUANTITY'});
 });
+
+test('fractional sizing reserves both fees and the same stop slippage as PAPER execution', async()=>{
+ const {PAPER_EXIT_SLIPPAGE,evaluatePaperBar}=await import('../src/paper-execution.mjs');
+ const entry=19.04000092,stop=16.70999908,fee=.50;
+ const options={cash:500,entry,stop,fee,fractional:true,exitSlippage:PAPER_EXIT_SLIPPAGE};
+ const sized=sizePaperPosition(options);
+ const {fill}=evaluatePaperBar({entry,initialStop:stop,currentStop:stop,peakPrice:entry,
+   bar:{open:entry,high:entry,low:stop,close:entry}});
+ const loss=qty=>qty*(entry-fill)+2*fee;
+ assert.ok(loss(1.716736)>5);
+ assert.ok(loss(sized.quantity)<=5);
+ assert.ok(loss(sized.quantity+1e-6)>5);
+ assert.equal(sizePaperPosition({...options,cash:600}).riskBudget,5);
+ assert.equal(sizePaperPosition({...options,exitSlippage:-.01}).eligible,false);
+});

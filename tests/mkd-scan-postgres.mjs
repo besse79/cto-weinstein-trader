@@ -1,3 +1,4 @@
+import {testDispatch} from './mkd-paper-dispatch-postgres.mjs';
 import assert from 'node:assert/strict';
 import pg from 'pg';
 import {acquireMkdScanLease,persistMkdScan,recordMkdScanFailure,releaseMkdScanLease} from '../src/mkd-scan-persistence.mjs';
@@ -16,6 +17,7 @@ const scan={source:'MKD_VERSIONED_READ_ONLY',mode:'RESEARCH_ONLY',executionAutho
    reasons:['MIC_MAPPING_UNAVAILABLE'],eligible:false,paperEligible:false,executionAuthorized:false}
  ]};
 try{
+ await testDispatch(pool,scan,sessionValidation);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[day]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[retryDay]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[legacyDay]);
@@ -72,8 +74,8 @@ try{
   assert.equal(failure.status,'FAILED');
   const recovered=await persistMkdScan(client,{businessDay:retryDay,scan,expectedCount:2});
   assert.equal(recovered.status,'SUCCESS');
-  const retryState=await client.query(`SELECT status,attempt_count,scanned_count FROM mkd_scanner_runs WHERE business_day=$1`,[retryDay]);
-  assert.deepEqual(retryState.rows[0],{status:'SUCCESS',attempt_count:2,scanned_count:2});
+  const retryState=await client.query(`SELECT status,attempt_count,expected_count,scanned_count FROM mkd_scanner_runs WHERE business_day=$1`,[retryDay]);
+  assert.deepEqual(retryState.rows[0],{status:'SUCCESS',attempt_count:2,expected_count:2,scanned_count:2});
  }finally{client.release();}
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[day]);
  await pool.query('DELETE FROM mkd_scanner_runs WHERE business_day=$1',[retryDay]);

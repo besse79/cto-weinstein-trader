@@ -88,7 +88,7 @@ export function normalizeMkdScan(scan){
 }
 
 /** Persist one daily scan atomically. Repeated identical runs cannot duplicate result rows. */
-export async function persistMkdScan(client,{businessDay,scan,expectedCount,sessionValidation=null}){
+export async function persistMkdScan(client,{businessDay,scan,expectedCount,sessionValidation=null,schedulePaper=false}){
  const rows=normalizeMkdScan(scan);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(businessDay)||!Number.isInteger(expectedCount)||expectedCount<1)
   throw new Error('MKD_SCAN_SCHEDULE_INPUT_INVALID');
@@ -105,7 +105,7 @@ export async function persistMkdScan(client,{businessDay,scan,expectedCount,sess
   if(previous.rows[0]){
    runId=previous.rows[0].id;
    await client.query(`UPDATE mkd_scanner_runs SET status='RUNNING',started_at=now(),finished_at=NULL,
-    attempt_count=attempt_count+1,error=NULL WHERE id=$1`,[runId]);
+    attempt_count=attempt_count+1,error=NULL,expected_count=$2 WHERE id=$1`,[runId,expectedCount]);
    await client.query('DELETE FROM mkd_scanner_results WHERE run_id=$1',[runId]);
   }else{
    const created=await client.query(`INSERT INTO mkd_scanner_runs
@@ -128,9 +128,12 @@ export async function persistMkdScan(client,{businessDay,scan,expectedCount,sess
   }
   const status=rows.length===expectedCount?'SUCCESS':rows.length?'PARTIAL':'FAILED';
   const reasonCounts={};for(const row of rows)for(const reason of row.reasons)reasonCounts[reason]=(reasonCounts[reason]??0)+1;
+  // Commit the initial dispatch atomically with the successful research scan.
+  const paperDispatch=schedulePaper===true&&status==='SUCCESS'&&hasMkdScanFreshnessEvidence({sessionValidation})
+   ?{attempt:1,startedAt:new Date().toISOString()}:undefined;
   await client.query(`UPDATE mkd_scanner_runs SET finished_at=now(),status=$2,scanned_count=$3,
    eligible_count=0,details=$4::jsonb WHERE id=$1`,
-   [runId,status,rows.length,JSON.stringify({resultCount:rows.length,reasonCounts,source:scan.source,mode:scan.mode,sessionValidation})]);
+   [runId,status,rows.length,JSON.stringify({resultCount:rows.length,reasonCounts,source:scan.source,mode:scan.mode,sessionValidation,paperDispatch})]);
   await client.query('COMMIT');
   return {status,rows:rows.length,expected:expectedCount,runId};
  }catch(error){
