@@ -1,4 +1,4 @@
-import {validateResearchBenchmark} from '../../../src/exsa-research.mjs';
+import {researchAsOf,validateResearchBenchmark} from '../../../src/exsa-research.mjs';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {gunzipSync} from 'node:zlib';
@@ -28,7 +28,7 @@ export async function GET(req:Request){
    const supplement=validateResearchBenchmark(bench,index.latest,index.observedAt);
    if(!(lag(data.latest)>=0&&lag(data.latest)<=10))
     return Response.json({error:'EUR benchmark stale'},{status:409});
-   const asOf=parisClock(now).day;
+   const asOf=researchAsOf(parisClock(now).day,data.latest);
    const assets=data.assets.filter((a:any)=>a.daily.length>=250&&lag(a.daily.at(-1).day)<=10&&lag(a.daily.at(-1).day)>=0);
    if(!assets.length||assets.length>750)throw Error('No current universe');
    const result=backtestWeinsteinPortfolio(assets,bench.daily,{asOf,holdWeeks,fractional:mode==='fraction'});
