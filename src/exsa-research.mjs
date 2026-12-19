@@ -17,3 +17,16 @@ export function validateResearchBenchmark(benchmark,latest,observedAt){
  return {day,provider:bar.provider,digest:bar.digest,observedAt:bar.observed_at,
   historicalAvailabilityVerified:false,paperEligible:false};
 }
+
+// A weekend request cannot promote a Thursday snapshot into a full week.
+// Friday holidays stay conservative without a verified trading calendar.
+export function researchAsOf(requestDay, latest) {
+ for (const value of [requestDay, latest]) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+      !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0,10)!==value)
+   throw Error('Invalid research day');
+ }
+ if (latest > requestDay) throw Error('Future research day');
+ const next = new Date(Date.parse(latest) + 86400000).toISOString().slice(0,10);
+ return next < requestDay ? next : requestDay;
+}

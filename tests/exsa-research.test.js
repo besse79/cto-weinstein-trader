@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateResearchBenchmark} from '../src/exsa-research.mjs';
+import {researchAsOf,validateResearchBenchmark} from '../src/exsa-research.mjs';
 test('the FT supplement stays attributable, non-certified and outside PAPER',()=>{
  const bar={day:'2025-10-24',provider:'Financial Times',mic:'XETR',currency:'EUR',
   digest:'fd2dc014d3577bfdf4d63cc1191a86c2f224fe637a834a72e85bbb30eec7a195',
@@ -13,4 +13,13 @@ test('the FT supplement stays attributable, non-certified and outside PAPER',()=
  assert.equal(check().historicalAvailabilityVerified,false);
  for(const patch of [{provider:'yahoo'},{paper_eligible:true},{observed_at:'2026-12-14'},{close:57.09},{day:'2025-10-25'}])
   assert.throws(()=>check(patch),/EXSA supplement/);
+});
+
+test('week completion remains bounded by the archived close',()=>{
+ assert.equal(researchAsOf('2026-12-19','2026-12-17'),'2026-12-18');
+ assert.equal(researchAsOf('2026-12-21','2026-12-17'),'2026-12-18');
+ assert.equal(researchAsOf('2026-12-19','2026-12-18'),'2026-12-19');
+ assert.equal(researchAsOf('2026-12-18','2026-12-18'),'2026-12-18');
+ assert.throws(()=>researchAsOf('2026-12-19','2026-12-20'));
+ assert.throws(()=>researchAsOf('2026-12-19','2026-02-29'));
 });
