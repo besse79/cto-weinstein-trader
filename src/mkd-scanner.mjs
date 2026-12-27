@@ -29,3 +29,16 @@ export async function scanMkdResearch({symbol,mic,benchmarkSymbol,benchmarkMic,s
   result:{symbol,mic,currency:asset.currency,last:asset.bars.at(-1)?{day:asset.bars.at(-1).day,close:asset.bars.at(-1).close}:null,
    ...scan,...safeExplanation,...watch,paperEligible:false,executionAuthorized:false,backtestEligible:false}};
 }
+
+// Explicit offline variant. No database or live order routing.
+export async function scanPrivateV13(panel) {
+ const {spawnSync} = await import('node:child_process');
+ const {fileURLToPath} = await import('node:url');
+ const script = fileURLToPath(new URL('./research_v13.py', import.meta.url));
+ const result = spawnSync('python3', ['-B',script], {
+   input:JSON.stringify(panel), encoding:'utf8', maxBuffer:32*1024*1024, timeout:60000
+ });
+ if(result.error) throw result.error;
+ if(result.status !== 0) throw Error(result.stderr);
+ return JSON.parse(result.stdout);
+}
