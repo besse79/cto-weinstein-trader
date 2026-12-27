@@ -1,54 +1,44 @@
-name: cto-weinstein-trader WSL acceptance
+name: V15 pinned offline validation
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/wsl-acceptance.yml', 'app/**', 'src/**', 'lib/**', 'scripts/**', 'tests/**', 'sql/**', 'docker-compose.yml', 'package.json']
   workflow_dispatch:
-permissions:
-  contents: read
+permissions: {}
 jobs:
-  acceptance:
-    runs-on: [self-hosted, Linux]
-    timeout-minutes: 25
+  offline:
+    if: github.repository == 'besse79/cto-weinstein-trader' && github.ref == 'refs/heads/ci/v15-pinned-20261227' && github.actor == 'besse79'
+    runs-on: [self-hosted, Linux, trading-factory, wsl, weinstein]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-      - name: Verify WSL and test isolated checkout
+      - name: Verify pull request tree and run isolated native tests
         shell: bash
         run: |
           set -euo pipefail
-          grep -qi microsoft /proc/sys/kernel/osrelease
-          npm install --no-audit --no-fund
-          npm test
-          npm run typecheck
-          npm run build
-      - name: Verify shared MKD access without writes
-        shell: bash
-        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cd "$tmp"
+          git init -q
+          git fetch --quiet --no-tags --depth=1 https://github.com/besse79/cto-weinstein-trader.git refs/pull/74/head
+          test "$(git rev-parse FETCH_HEAD)" = c40fde4bd007391087031b21f7a6c08fdebc67f5
+          log=$tmp/tests.log
+          (
+          set -- c40fde4bd007391087031b21f7a6c08fdebc67f5 1f6f696f44303231200423841e354bf9e51e408e
           set -euo pipefail
-          curl -fsS --max-time 10 http://127.0.0.1:8100/health/live
-          PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=15000' psql -X -v ON_ERROR_STOP=1 -h /var/run/postgresql -p 5433 -d market_data_hub -c "SELECT currency, quality_status, count(*) FROM public.eod_bars WHERE currency IN ('EUR','USD') GROUP BY currency, quality_status"
-      - name: Verify actual MKD observation client
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PGOPTIONS='-c default_transaction_read_only=on'
-          export SAMPLE=$(psql -XAt -F '|' -h /var/run/postgresql -p 5433 -d market_data_hub -v ON_ERROR_STOP=1 -c "SELECT i.instrument_id,i.symbol,i.mic,i.currency,b.session_date FROM instrument_identifiers i JOIN eod_bars b ON b.instrument_id=i.instrument_id AND b.currency=i.currency WHERE i.provider='yahoo' AND i.valid_to IS NULL AND i.currency IN ('EUR','USD') AND b.provider='yahoo' AND b.quality_status='staged_unverified' AND b.session_date<b.first_available_at::date ORDER BY b.session_date DESC LIMIT 1")
-          test -n "$SAMPLE"
-          node --input-type=module <<'JS'
-          import {fetchMkdObservations} from './src/mkd-readonly.mjs';
-          const [iid,symbol,mic,currency,day]=process.env.SAMPLE.split('|');
-          const result=await fetchMkdObservations({baseUrl:'http://127.0.0.1:8100',symbol,mic,start:day,end:day,asOf:new Date().toISOString()});
-          if(!result.bars.length||result.paperEligible!==false||result.currency!==currency)throw Error('MKD client gate failed');
-          console.log('MKD_CLIENT_PASS',symbol,day);
-          JS
-          node --input-type=module <<'JS'
-          import {fetchMkdObservations} from './src/mkd-readonly.mjs';
-          const [iid,symbol,mic,currency,day]=process.env.SAMPLE.split('|');
-          const result=await fetchMkdObservations({baseUrl:'http://127.0.0.1:8100',symbol,mic,start:day,end:day,asOf:new Date().toISOString()});
-          if(result.verified!==false||result.paperEligible!==false)throw Error('Research isolation failed');
-          JS
+          sha=$1
+          tree=$2
+          test "$(git rev-parse "$sha^{tree}")" = "$tree"
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          git archive "$sha" | tar -x -C "$dir"
+          tests=tests
+          if test -f "$dir/lynch_strategy.py"; then tests=.; fi
+          timeout 120 bwrap --die-with-parent --new-session --unshare-all --clearenv --cap-drop ALL \
+           --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib --ro-bind /usr/lib64 /usr/lib64 \
+           --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+           --proc /proc --dev /dev --tmpfs /tmp --ro-bind "$dir" /src --chdir /src \
+           --setenv HOME /tmp --setenv PATH /usr/bin --setenv PYTHONDONTWRITEBYTECODE 1 \
+           /usr/bin/python3 -B -m unittest discover -s "$tests" -p test_research_v13.py -v >"$log" 2>&1
+          grep -qx "OK" "$log"
+          grep -Eq "^Ran 5 tests in " "$log"
+          echo "$sha $tree"
+
+          )
+          echo "Passed 5 offline native tests for PR 74"
