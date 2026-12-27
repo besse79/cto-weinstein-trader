@@ -1,6 +1,6 @@
 import unittest
 from datetime import date, timedelta
-from src.research_v13 import scan, digest, PRODUCT
+from src.research_v13 import scan, digest, PRODUCT, dashboard
 
 def panel(names=('B','LG','W','QE'),count=256):
     f=dict(calendar=[],days=[],market='EUR',scope='common',basis='raw+gross_ex',
@@ -64,3 +64,31 @@ class PrivateScan(unittest.TestCase):
         f['days'][0]['quotes']['TEST']['known'] = f['days'][1]['close']
         with self.assertRaises(ValueError):
             scan(f)
+
+    def test_statement(self):
+        report = scan(panel((PRODUCT,)))
+        self.assertIn('aucune séance', dashboard({}))
+        report['trace'][0]['notes']['TEST'] = 'blocked <script>'
+        page = dashboard(report)
+        self.assertIn('Pièces incomplètes', page)
+        self.assertNotIn('<script>', page)
+        cash = 500
+        for row in report['trace']:
+            for order in row['orders']:
+                cash -= order['quantity'] * order['price_local'] * order['eur_rate']
+                cash -= order['fee'] + order['slippage'] + order['fx_cost']
+            self.assertAlmostEqual(cash, row['account']['cash'])
+
+    def test_native_weekly(self):
+        f = panel(('W',))
+        f['native_weekly'] = True
+        with self.assertRaises(ValueError):
+            scan(f)
+        for day in f['days']:
+            for q in day['quotes'].values():
+                q.setdefault('open', q['raw'])
+                q.setdefault('low', q['raw'])
+                q.update(high=max(q['raw'], q['open']), volume=100)
+        rows = scan(f)['trace']
+        self.assertFalse(any(row['orders'] for row in rows))
+        self.assertTrue(any('scanner' in row['notes']['TEST'] for row in rows))

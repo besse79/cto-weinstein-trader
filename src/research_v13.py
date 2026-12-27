@@ -40,13 +40,19 @@ def evaluate(n, k, d, history, ccy):
     momentum = p / weeks[-13][0] - 1
     stop = min((x[1] for x in weeks[-8:]))
     buy = d['week_end'] and d['regime'] == 'risk_on' and (p > ma) and (momentum > 0)
-    return ((momentum, stop) if buy else None, d['week_end'] and p < ma, 'trend')
+    detail = dict(ma30=ma, momentum=momentum, regime=d['regime'], stop=stop, week_end=d['week_end'])
+    if '_weekly' in d and d['week_end']:
+        native = d['_weekly'][k]
+        detail['scanner'] = native
+        buy = buy and native['eligible']
+    return ((momentum, stop) if buy else None, d['week_end'] and p < ma, detail)
 
 def simulate(f, n):
     cfg = P['strategies'][n]
     symbols = sorted(f['universes'][n])
     require(symbols and len(symbols) == len(set(symbols)))
     history = {k: [] for k in symbols}
+    lows = {}
     if 'warmup' in f:
         last = ''
         for bar in f['warmup'][n]:
@@ -56,12 +62,19 @@ def simulate(f, n):
                 q = bar['quotes'][k]
                 require(stamp(q['known']).date().isoformat() == last and stamp(q['known']) < stamp(f['days'][0]['close']) and (num(q['raw']) > 0))
                 require(0 < num(q['low']) <= q['raw'])
-                history[k].append((q['raw'], q['low']))
-        require(len(f['warmup'][n]) >= (30 if n == 'W' else 252))
-    lows, book, pending = ({}, {}, {})
+                if f.get('native_weekly') is True:
+                    require(type(bar['week_end']) is bool)
+                    lows[k] = min(lows.get(k, q['low']), q['low'])
+                    if bar['week_end']:
+                        history[k].append((q['raw'], lows.pop(k)))
+                else:
+                    history[k].append((q['raw'], q['low']))
+        require(all(len(h) >= 30 for h in history.values()), 'missing weekly history')
+    book, pending = {}, {}
     cash, accrued, nav = (500.0, 0.0, 500.0)
     trace = []
     for i, d in enumerate(f['days']):
+        opening_cash, opening_income = cash, accrued
         quotes = d['quotes']
         orders, notes = ([], {})
         for k in symbols:
@@ -97,10 +110,17 @@ def simulate(f, n):
             else:
                 require(book.pop(k)[0] == -qty)
             cash -= qty * price + P['fixed'] + abs(qty) * price * cost
-            orders.append(dict(order, quantity=qty))
+            orders.append(dict(order, quantity=qty, price_local=raw, eur_rate=rate(f,d,k),
+                               fee=P['fixed'], slippage=abs(qty)*price*P['slippage'],
+                               fx_cost=abs(qty)*price*(cost-P['slippage']), cash_after=cash))
         nav = cash + accrued + sum((v[0] * quotes[k]['raw'] * rate(f, d, k) for k, v in book.items()))
+        expected = opening_cash - math.fsum(
+            o['quantity'] * o['price_local'] * o['eur_rate'] + o['fee'] + o['slippage'] + o['fx_cost']
+            for o in orders)
+        require(math.isclose(cash, expected, rel_tol=0, abs_tol=1e-8), 'cash reconciliation')
         d['orders'][n] = orders
-        d['accounts'][n] = dict(cash=cash, positions={k: v[0] for k, v in book.items()}, nav=nav)
+        d['accounts'][n] = dict(cash=cash, distributions=accrued-opening_income,
+                                accrued=accrued, positions={k: v[0] for k, v in book.items()}, nav=nav)
         pending, candidates = ({}, {})
         for k in symbols:
             p = quotes[k]['raw']
@@ -130,7 +150,8 @@ def simulate(f, n):
             if qty > 0:
                 reserve -= 1 + qty * p * rate(f, d, k) * 1.004
                 pending[k] = (qty, stop, 'entry')
-        trace.append(dict(date=d['date'], product=n, notes=notes, pending={k: list(v) for k, v in pending.items()}, orders=orders, account=d['accounts'][n]))
+        trace.append(dict(ranking=ranked, stops={k:v[1] for k,v in book.items()},
+                          known={k:quotes[k]['known'] for k in symbols}, date=d['date'], product=n, notes=notes, pending={k: list(v) for k, v in pending.items()}, orders=orders, account=d['accounts'][n]))
     return trace
 
 def rate(f, d, k):
@@ -158,14 +179,57 @@ def scan(source):
             require(stamp(q['known']).date().isoformat() == d['date'] and stamp(q['known']) <= stamp(d['close']) and num(q['raw']) > 0)
             require(f['currency'][k] in ('EUR','USD') and rate(f,d,k)>0)
         d.update(orders={}, accounts={})
+    require(all('_weekly' not in day for day in f['days']))
+    if f.get('native_weekly') is True:
+        import subprocess
+        require(f['currency']['EXSA.DE'] == 'EUR' and 'EXSA.DE' not in f['universes'][n])
+        for day in f.get('warmup', {}).get(n, []) + f['days']:
+            require(stamp(day['opened']) < stamp(day['close']) and stamp(day['opened']).date().isoformat() == day['date'])
+            known = stamp(day['quotes']['EXSA.DE']['known'])
+            require(known.date().isoformat() == day['date'] and known <= stamp(day['close']))
+        proc = subprocess.run(['node', str(Path(__file__).with_name('weekly-panel.mjs'))],
+                              input=json.dumps(source), capture_output=True, text=True, timeout=120)
+        require(proc.returncode == 0, 'native weekly scanner requires valid daily OHLCV and EXSA.DE')
+        for day, weekly in zip(f['days'], json.loads(proc.stdout), strict=True):
+            if 'warmup' in f:
+                require(all(x['weeks'] >= 40 for x in weekly.values()), 'missing native prehistory')
+            day['_weekly'] = weekly
     f['engines'] = {n: hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     trace = simulate(f,n)
     return dict(product=n, research_only=True, paper=False, certified=False,
                 engine=f['engines'][n], source=digest(source), trace=trace)
 
 
+def dashboard(report):
+    """Self-contained offline statement. Escape all provider fields."""
+    from html import escape
+    out = ['<!doctype html><meta charset="utf-8"><title>Recherche privée</title>',
+           '<style>body{font:16px system-ui;margin:4%;color:#18334a}summary{cursor:pointer;padding:10px;border-bottom:1px solid #ccd}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef5fa;padding:1em}</style>',
+           f'<h1>{PRODUCT} · Recherche · PAPER désactivé</h1>',
+           '<p>Exploratoire · non homologué · 500 EUR initiaux</p>']
+    if not report.get('trace'):
+        return ''.join(out) + '<p>N/D · aucune séance disponible</p>'
+    out.append('<pre>' + escape(report['source']) + '</pre>')
+    for row in reversed(report['trace']):
+        account = row['account']
+        blocked = any(str(x).startswith('blocked ') for x in row['notes'].values())
+        status = 'Pièces incomplètes' if blocked else ('Position ouverte' if account['positions'] else 'Aucune position')
+        out.append(f"""<details><summary>{escape(row['date'])} · {status} · valeur {account['nav']:.2f} €
+            · disponible {account['cash']:.2f} € · {len(row['orders'])} exécution(s)</summary>""")
+        for key, title in [('notes','Décisions'), ('ranking','Classement'), ('stops','Stops'),
+                           ('pending','En attente'), ('orders','Exécutions'), ('account','Compte'), ('known','Dates des cours')]:
+            out.append('<h3>'+title+'</h3><pre>'+escape(json.dumps(row[key], indent=2, ensure_ascii=False))+'</pre>')
+        out.append('</details>')
+    return ''.join(out)
+
+
 if __name__ == '__main__':
     try:
-        print(json.dumps(scan(json.load(sys.stdin)), allow_nan=False, sort_keys=True))
+        panel = json.load(sys.stdin)
+        if sys.argv[1:] == ['--html']:
+            require(panel['research_only'] is True and set(panel['universes']) == {PRODUCT})
+            print(dashboard({} if panel.get('days') == panel.get('calendar') == [] else scan(panel)))
+        else:
+            print(json.dumps(scan(panel), allow_nan=False, sort_keys=True))
     except (ValueError, KeyError, TypeError, ArithmeticError, IndexError) as error:
         sys.exit(f"Invalid research panel: {error}")
