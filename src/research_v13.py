@@ -101,8 +101,6 @@ def simulate(f, n):
             price = raw * rate(f, d, k)
             cost = P['slippage'] + (P['fx'] if f['currency'][k] == 'USD' else 0)
             if qty > 0:
-                if q['low'] <= stop:
-                    raise ValueError('intraday entry and stop require two fills')
                 if qty * price * (1 + 2 * cost) + 1 > cash:
                     notes[k] = 'insufficient cash'
                     continue
@@ -113,6 +111,20 @@ def simulate(f, n):
             orders.append(dict(order, quantity=qty, price_local=raw, eur_rate=rate(f,d,k),
                                fee=P['fixed'], slippage=abs(qty)*price*P['slippage'],
                                fx_cost=abs(qty)*price*(cost-P['slippage']), cash_after=cash))
+        # An opening fill precedes any same-session breach. Never fund
+        # opening purchases with proceeds from a later stop.
+        for order in list(orders):
+            k = order['symbol']
+            if order['quantity'] <= 0 or quotes[k]['low'] > book[k][1]:
+                continue
+            qty, stop, _ = book.pop(k)
+            gross = qty * stop * rate(f, d, k)
+            slip = gross * P['slippage']
+            fx = gross * P['fx'] if f['currency'][k] == 'USD' else 0
+            cash += gross - P['fixed'] - slip - fx
+            orders.append(dict(order, quantity=-qty, reason='stop', raw_fill=stop,
+                               price_local=stop, filled=d['close'], slippage=slip,
+                               fx_cost=fx, cash_after=cash))
         nav = cash + accrued + sum((v[0] * quotes[k]['raw'] * rate(f, d, k) for k, v in book.items()))
         expected = opening_cash - math.fsum(
             o['quantity'] * o['price_local'] * o['eur_rate'] + o['fee'] + o['slippage'] + o['fx_cost']
@@ -150,7 +162,9 @@ def simulate(f, n):
             if qty > 0:
                 reserve -= 1 + qty * p * rate(f, d, k) * 1.004
                 pending[k] = (qty, stop, 'entry')
-        trace.append(dict(ranking=ranked, stops={k:v[1] for k,v in book.items()},
+        trace.append(dict(risk_eur={k: max(0, quotes[k]['raw']-v[1])*v[0]*rate(f,d,k)
+                                    for k,v in book.items()},
+                          ranking=ranked, stops={k:v[1] for k,v in book.items()},
                           known={k:quotes[k]['known'] for k in symbols}, date=d['date'], product=n, notes=notes, pending={k: list(v) for k, v in pending.items()}, orders=orders, account=d['accounts'][n]))
     return trace
 
@@ -196,7 +210,7 @@ def scan(source):
             day['_weekly'] = weekly
     f['engines'] = {n: hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     trace = simulate(f,n)
-    return dict(product=n, research_only=True, paper=False, certified=False,
+    return dict(product=n, mode='scanWeinstein' if f.get('native_weekly') is True else 'V13', research_only=True, paper=False, certified=False,
                 engine=f['engines'][n], source=digest(source), trace=trace)
 
 

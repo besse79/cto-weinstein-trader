@@ -79,6 +79,18 @@ class PrivateScan(unittest.TestCase):
                 cash -= order['fee'] + order['slippage'] + order['fx_cost']
             self.assertAlmostEqual(cash, row['account']['cash'])
 
+    def test_open_then_stop(self):
+        f = panel((PRODUCT,))
+        i, row = next((i,r) for i,r in enumerate(scan(f)['trace']) if r['orders'])
+        stop = row['stops']['TEST']
+        f['days'][i]['quotes']['TEST']['low'] = stop
+        result = scan(f)['trace'][i]
+        buy, sale = result['orders']
+        self.assertEqual(sale['raw_fill'], stop)
+        self.assertEqual(buy['quantity'], -sale['quantity'])
+        self.assertEqual(result['account']['positions'], {})
+        self.assertLess(buy['filled'], sale['filled'])
+
     def test_native_weekly(self):
         f = panel(('W',))
         f['native_weekly'] = True
