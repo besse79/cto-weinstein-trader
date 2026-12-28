@@ -76,7 +76,7 @@ def simulate(f, n):
     costs = dict(fee=0.0, slippage=0.0, fx_cost=0.0)
     peak = nav
     for i, d in enumerate(f['days']):
-        opening_cash, opening_income = cash, accrued
+        opening_cash, opening_income, prior_nav = cash, accrued, nav
         quotes = d['quotes']
         orders, notes = ([], {})
         for k in symbols:
@@ -88,7 +88,7 @@ def simulate(f, n):
             if k in book:
                 accrued += book[k][0] * num(q['gross_ex']) * rate(f, d, k)
         for k, (units, stop, start) in book.items():
-            if quotes[k]['low'] <= stop and k not in pending:
+            if quotes[k]['open'] <= stop and k not in pending:
                 pending[k] = (-units, stop, 'stop')
         for k, (qty, stop, reason) in sorted(pending.items(), key=lambda x: x[1][0]):
             q = quotes[k]
@@ -99,7 +99,7 @@ def simulate(f, n):
             if qty > 0 and (raw <= stop or d['regime'] != 'risk_on'):
                 notes[k] = 'cancelled gap/regime'
                 continue
-            order.update(raw_fill=raw, filled=d['close'] if reason == 'stop' else d['opened'])
+            order.update(raw_fill=raw, filled=d['opened'])
             price = raw * rate(f, d, k)
             cost = P['slippage'] + (P['fx'] if f['currency'][k] == 'USD' else 0)
             if qty > 0:
@@ -115,11 +115,13 @@ def simulate(f, n):
                                fx_cost=abs(qty)*price*(cost-P['slippage']), cash_after=cash))
         # An opening fill precedes any same-session breach. Never fund
         # opening purchases with proceeds from a later stop.
-        for order in list(orders):
-            k = order['symbol']
-            if order['quantity'] <= 0 or quotes[k]['low'] > book[k][1]:
+        for k in sorted(list(book)):
+            if quotes[k]['low'] > book[k][1]:
                 continue
             qty, stop, _ = book.pop(k)
+            prev = f['days'][i - 1]['close']
+            order = dict(symbol=k, signal=prev, available=prev, engine=f['engines'][n],
+                         eur_rate=rate(f, d, k), fee=P['fixed'])
             gross = qty * stop * rate(f, d, k)
             slip = gross * P['slippage']
             fx = gross * P['fx'] if f['currency'][k] == 'USD' else 0
@@ -139,6 +141,8 @@ def simulate(f, n):
             for key in costs:
                 costs[key] += num(order[key])
         d['accounts'][n] = dict(cash=cash, cumulative_costs=costs.copy(),
+                                daily_net=nav-prior_nav, invested=nav-cash-accrued,
+                                daily_cost=math.fsum(o[k] for o in orders for k in costs),
                                 drawdown=nav/peak-1, distributions=accrued-opening_income,
                                 accrued=accrued, positions={k: v[0] for k, v in book.items()}, nav=nav)
         pending, candidates = ({}, {})

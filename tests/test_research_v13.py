@@ -119,3 +119,27 @@ class PrivateScan(unittest.TestCase):
         rows = scan(f)['trace']
         self.assertFalse(any(row['orders'] for row in rows))
         self.assertTrue(any('scanner' in row['notes']['TEST'] for row in rows))
+
+    def test_existing_stop_clock(self):
+        for gap in (False, True):
+            f = panel((PRODUCT,))
+            i, row = next((i,r) for i,r in enumerate(scan(f)['trace']) if r['orders'])
+            stop = row['stops']['TEST']
+            day = f['days'][i+1]
+            quote = day['quotes']['TEST']
+            quote['low'] = stop-2
+            if gap:
+                quote['open'] = stop-1
+            sale, = scan(f)['trace'][i+1]['orders']
+            self.assertEqual(sale['raw_fill'], stop-int(gap))
+            self.assertEqual(sale['filled'], day['opened' if gap else 'close'])
+
+    def test_daily_bridge(self):
+        prior = 500
+        for row in scan(panel((PRODUCT,)))['trace']:
+            a = row['account']
+            self.assertAlmostEqual(prior + a['daily_net'], a['nav'])
+            self.assertAlmostEqual(a['cash']+a['invested']+a['accrued'], a['nav'])
+            self.assertAlmostEqual(a['daily_cost'], sum(o[k] for o in row['orders']
+                                   for k in ('fee','slippage','fx_cost')))
+            prior = a['nav']

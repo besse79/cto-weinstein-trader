@@ -62,15 +62,25 @@ function checkAsOf(asOf,now){
 }
 async function requestJson(base,path,params,fetchImpl){
  const u=new URL(path,checkedBaseUrl(base));for(const [key,value] of Object.entries(params))u.searchParams.set(key,String(value));
+ const signal=AbortSignal.timeout(6000);
+ function unavailable(e,stage){
+  const code=e?.cause?.code??e?.code;
+  const kind=signal.aborted||e?.name==='TimeoutError'?'TIMEOUT':
+   ['EAI_AGAIN','ENOTFOUND','ECONNRESET','ECONNREFUSED','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT'].includes(code)?code:'TRANSPORT';
+  return new MkdUnavailable('MKD_NETWORK_UNAVAILABLE '+kind+' '+stage+' '+path);
+ }
  let r;
  try{
   r=await fetchImpl(u.toString(),{cache:'no-store',headers:{Accept:'application/json'},
-    signal:AbortSignal.timeout(6000)});
- }catch(e){throw new MkdUnavailable('MKD_NETWORK_UNAVAILABLE '+String(e).slice(0,130))}
+    signal});
+ }catch(e){throw unavailable(e,'headers')}
  if(r.status===404||r.status===429||r.status>=500)
   throw new MkdUnavailable('MKD_HTTP_'+r.status);
  if(!r.ok)throw new MkdInvalidData('MKD_HTTP_'+r.status);
- try{return await r.json()}catch{throw new MkdInvalidData('Invalid MKD JSON')}
+ try{return await r.json()}catch(e){
+  if(signal.aborted||e?.name==='TimeoutError'||e?.cause?.code)throw unavailable(e,'body');
+  throw new MkdInvalidData('Invalid MKD JSON')
+ }
 }
 export function validateMkdBars(document,{currency,asOf,start,end,provider}={}){
  const at=utcTime(asOf);
